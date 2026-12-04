@@ -65,6 +65,35 @@ class TestPick:
     def test_a_different_song_is_not_returned(self):
         assert lyrics.pick([entry(title="Rush", plain="x")], "Turn On, Tune In, Cop Out", "Freak Power") is None
 
+    def test_exact_japanese_song_matches_but_unrelated_results_do_not(self):
+        wrong_track = entry(title="別の曲", artist="別の歌手", plain="x")
+        wrong_artist = entry(title="青い空", artist="別の歌手", plain="y")
+        match = entry(title="青い空 (Live)", artist="山田太郎", plain="z")
+
+        assert lyrics.pick([wrong_track, wrong_artist], "青い空", "山田太郎") is None
+        assert lyrics.pick([wrong_track, wrong_artist, match], "青い空", "山田太郎") is match
+
+    def test_short_title_is_not_automatically_matched_to_a_longer_one(self):
+        assert lyrics.pick([entry(title="青い空の下", artist="山田太郎", plain="x")], "青い空", "山田太郎") is None
+
+    def test_exact_recording_beats_a_different_version_with_synced_lyrics(self):
+        studio = entry(plain="studio lyrics")
+        live = entry(title="Turn On, Tune In, Cop Out (Live)", synced=SYNCED)
+        assert lyrics.pick([live, studio], "Turn On, Tune In, Cop Out", "Freak Power") is studio
+
+    def test_metadata_that_normalizes_to_empty_cannot_match(self):
+        assert lyrics.pick([entry(title="?!", artist="♪", plain="x")], "...", "♪") is None
+
+
+@pytest.mark.parametrize(("text", "normalized"), [
+    ("Beyoncé – Déjà Vu", "beyonce deja vu"),
+    ("Пой", "пой"),
+    ("ﾊﾟﾝ", "パン"),
+    ("दिल", "दिल"),
+])
+def test_normalization_keeps_letters_and_marks_needed_to_distinguish_songs(text, normalized):
+    assert lyrics.normalize(text) == normalized
+
 
 def test_search_retries_without_version_label(monkeypatch):
     calls = []

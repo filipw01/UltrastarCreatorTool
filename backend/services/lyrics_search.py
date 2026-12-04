@@ -37,9 +37,17 @@ TITLE_NOISE = re.compile(r"[(\[].*?[)\]]|\s+-\s+.*$")
 
 
 def normalize(text: str) -> str:
-    """Lowercase, accents and punctuation removed, single spaces: for comparing titles and artists."""
-    text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+    """Fold case and Latin accents while retaining letters and marks in other scripts."""
+    chars = []
+    latin = False
+    for char in unicodedata.normalize("NFKD", text or ""):
+        if unicodedata.category(char).startswith("M"):
+            if not latin and chars and chars[-1] != " ":
+                chars.append(char)
+        else:
+            latin = unicodedata.name(char, "").startswith("LATIN ")
+            chars.append(char if char.isalnum() else " ")
+    return " ".join(unicodedata.normalize("NFKC", "".join(chars)).casefold().split())
 
 
 def base_title(title: str) -> str:
@@ -80,27 +88,23 @@ def artist_similarity(entry: dict, artist: str) -> float:
 
 
 def pick(entries: List[dict], title: str, artist: str, duration: Optional[float] = None) -> Optional[dict]:
-    """The best entry: same title (ignoring version labels), then same artist, synced lyrics, closest length."""
+    """Choose matching titles and artists, preferring synced lyrics and the closest length."""
     wanted_title, wanted_artist = base_title(title), normalize(artist)
-
-    def usable(entry):
-        return not entry.get("instrumental") and (entry.get("syncedLyrics") or entry.get("plainLyrics"))
+    if not wanted_title or not wanted_artist:
+        return None
+    full_title = normalize(title)
 
     def rank(entry):
-        title_match = base_title(entry.get("trackName", "")) == wanted_title
-        artist_match = wanted_artist and wanted_artist in normalize(entry.get("artistName", ""))
+        artist_match = normalize(entry.get("artistName", "")) == wanted_artist
+        title_match = normalize(entry.get("trackName", "")) == full_title
         length_off = abs((entry.get("duration") or 0) - duration) if duration and entry.get("duration") else 30.0
-        return (not title_match, not artist_match, not entry.get("syncedLyrics"), length_off)
+        return (not artist_match, not title_match, not entry.get("syncedLyrics"), length_off)
 
-    candidates = [e for e in entries if usable(e)]
-    if not candidates:
-        return None
-    best = min(candidates, key=rank)
-    if base_title(best.get("trackName", "")) != wanted_title and wanted_title not in base_title(best.get("trackName", "")):
-        return None  # a different song: better nothing than wrong lyrics
-    if wanted_artist and artist_similarity(best, artist) < MIN_ARTIST_SIMILARITY:
-        return None  # same title by someone else: let the user choose from the suggestions
-    return best
+    matching = [entry for entry in entries
+                if not entry.get("instrumental") and (entry.get("syncedLyrics") or entry.get("plainLyrics"))
+                and base_title(entry.get("trackName", "")) == wanted_title
+                and artist_similarity(entry, artist) >= MIN_ARTIST_SIMILARITY]
+    return min(matching, key=rank, default=None)
 
 
 def entry_lyrics(entry: dict) -> dict:

@@ -3,6 +3,8 @@
 import math
 import os
 import re
+import shutil
+import tempfile
 from pathlib import Path, PureWindowsPath
 
 AUDIO_TYPES = {".mp3", ".ogg", ".oga", ".opus", ".wav", ".m4a", ".aac", ".flac", ".mp4", ".webm"}
@@ -102,7 +104,7 @@ def library_chart_path(folder: str, chart: str) -> Path:
     return path
 
 
-def chart_audio(path: Path) -> tuple:
+def chart_media(path: Path, require_audio: bool = True) -> dict:
     headers = _headers(path)
     if not headers:
         raise ValueError("This file is missing UltraStar notes or a valid BPM.")
@@ -110,17 +112,45 @@ def chart_audio(path: Path) -> tuple:
     vocals = _relative_file(directory, headers.get("VOCALS", ""), AUDIO_TYPES)
     mix_name = headers.get("AUDIO") or headers.get("MP3")
     mix = _relative_file(directory, mix_name, AUDIO_TYPES) if mix_name else None
+    media = {}
+    images = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
+    videos = {".mp4", ".m4v", ".webm", ".mkv", ".avi", ".mov", ".mpg", ".mpeg", ".wmv", ".flv"}
+    for key, header, types in (("cover_file", "COVER", images), ("bgimage_file", "BACKGROUND", images),
+                               ("video_file", "VIDEO", videos), ("instrumental_audio", "INSTRUMENTAL", AUDIO_TYPES)):
+        media[key] = _relative_file(directory, headers.get(header, ""), types)
     if not mix_name:
         # Without a mix header, prefer an audio file named after the chart.
-        instrumental = _relative_file(directory, headers.get("INSTRUMENTAL", ""), AUDIO_TYPES)
+        reserved = [f for f in (vocals, media["instrumental_audio"], media["video_file"]) if f]
         candidates = [p for p in directory.iterdir() if p.suffix.lower() in AUDIO_TYPES and not p.is_symlink()
-                      and p.is_file() and p not in (vocals, instrumental)]
+                      and p.is_file() and not any(p.samefile(asset) for asset in reserved)]
         matching = [p for p in candidates if p.stem.casefold() == path.stem.casefold()]
         pool = matching or candidates
         if len(pool) == 1:
             mix = pool[0]
-    if not mix and not vocals:
+    if require_audio and not mix and not vocals:
         raise ValueError("No matching audio found. Check the chart’s #MP3, #AUDIO or #VOCALS filename.")
     if vocals and mix and vocals.samefile(mix):
         vocals = None
-    return mix, vocals
+    media.update(original_audio=mix, vocal_audio=vocals)
+    return {key: source for key, source in media.items() if source}
+
+
+def copy_library_media(sources: dict, session_dir: Path, normalize_audio) -> dict:
+    """Copy a set of assets before publishing any paths. A failed copy leaves earlier edits and assets intact."""
+    if not sources:
+        return {}
+    session_dir.mkdir(parents=True, exist_ok=True)
+    target = Path(tempfile.mkdtemp(prefix="library-", dir=session_dir))
+    copied = {}
+    try:
+        for key, source in sources.items():
+            dest = target / (key + source.suffix.lower())
+            shutil.copyfile(source, dest)
+            filename = str(dest)
+            if key in ("original_audio", "vocal_audio", "instrumental_audio"):
+                filename, _ = normalize_audio(filename, dest.name)
+            copied[key] = filename
+    except Exception:
+        shutil.rmtree(target, ignore_errors=True)
+        raise
+    return copied

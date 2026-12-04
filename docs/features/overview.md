@@ -62,7 +62,7 @@ What the app can do, in full. The short version is in the [README](../../README.
 
 ## Project Management
 - **Project launcher** — create, open, rename, and delete song projects
-- **Song library** — choose your UltraStar songs folder on Home, then search its subfolders by artist, title or filename. Opening a chart copies its mix and optional vocals into an editing session. Select it again to resume your edits. Use Export to write your finished chart.
+- **Song library** — choose your UltraStar songs folder on Home, then search its subfolders by artist, title or filename. Opening a chart copies its mix, vocals, instrumental, artwork and video into an editing session when those files are present. Select it again to resume your edits. If a session audio copy is missing, the app recovers it from the songs folder when available. Export includes the chart’s local media by default.
 - **Session persistence** — projects survive server restarts
 - **Import** — existing charts with their duets, video link and notes kept; USDB's pitches are converted automatically
 - **YouTube import** — search for a recording or paste its link to get audio, artist, title and language from the video

@@ -62,9 +62,9 @@ import uuid
 import shutil
 import subprocess
 import tempfile
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import FastAPI, File, Form, UploadFile, HTTPException, Request
+from fastapi import FastAPI, File, Form, Header, UploadFile, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -95,6 +95,12 @@ app = FastAPI(title="Ultrastar Song Generator", version="2.0.0")
 
 ALLOWED_ORIGINS = ["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173", "tauri://localhost",
                    "http://tauri.localhost"]
+
+
+def _require_app_origin(origin: Optional[str]) -> None:
+    if origin is not None and origin not in ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail="Not allowed from this page")
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -1368,12 +1374,10 @@ async def resume_specific_session(session_id: str):
 
     vocal = session.get("vocal_audio")
     original = session.get("original_audio")
-    any_audio = vocal or original
-    if not any_audio or not os.path.exists(any_audio):
+    has_vocals = bool(vocal and os.path.isfile(vocal))
+    has_original = bool(original and os.path.isfile(original))
+    if not has_vocals and not has_original:
         raise HTTPException(status_code=404, detail="Audio files no longer exist")
-
-    has_vocals = vocal is not None and os.path.exists(vocal)
-    has_original = original is not None and os.path.exists(original)
     instrumental = session.get("instrumental_audio")
     has_instrumental = instrumental is not None and os.path.exists(instrumental)
 
@@ -1734,8 +1738,15 @@ async def new_session():
 
 
 @app.post("/api/upload")
-async def upload_audio(audio: UploadFile = File(...), queue_language: str = Form("")):
-    """Upload an audio file (MP3/WAV/M4A etc). Converts to 44100Hz MP3 for universal compatibility."""
+async def upload_audio(
+    audio: UploadFile = File(...),
+    queue_language: str = Form(""),
+    origin: Annotated[Optional[str], Header()] = None,
+):
+    """Upload an audio file and optionally add it to the processing queue."""
+    if queue_language:
+        # A browser can submit multipart data across origins even when CORS hides the response.
+        _require_app_origin(origin)
     orig_filename = (audio.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
     if orig_filename in ("", ".", ".."):
         raise HTTPException(status_code=400, detail="A filename is required")
@@ -1974,10 +1985,10 @@ def _export_files(session: dict, include: dict, audio_format: str = "mp3") -> tu
         files.append(("original", f"{base}{ext}", path))
     cover = existing(session.get("cover_file"))
     if cover:
-        files.append(("cover", f"{base} [CO].jpg", cover))
+        files.append(("cover", f"{base} [CO]{os.path.splitext(cover)[1]}", cover))
     background = existing(session.get("bgimage_file"))
     if background:
-        files.append(("background", f"{base} [BG].jpg", background))
+        files.append(("background", f"{base} [BG]{os.path.splitext(background)[1]}", background))
     video = _video_file(session)
     if video and include.get("video", True):
         files.append(("video", f"{base}{os.path.splitext(video)[1]}", video))
@@ -2001,9 +2012,7 @@ def _write_zip(files: list) -> str:
 def _require_this_app(request: Request) -> None:
     """Endpoints that access chosen paths: a web page open in a browser can reach localhost too, so only this app's
     own pages may call them, with JSON (a page can't send that to another origin unasked)."""
-    origin = request.headers.get("origin")
-    if origin and origin not in ALLOWED_ORIGINS:
-        raise HTTPException(status_code=403, detail="Not allowed from this page")
+    _require_app_origin(request.headers.get("origin"))
     if "application/json" not in (request.headers.get("content-type") or ""):
         raise HTTPException(status_code=415, detail="JSON expected")
 
@@ -2025,10 +2034,32 @@ async def scan_song_library(request: Request):
 _library_import_lock = asyncio.Lock()
 
 
+async def _load_library_media(session: dict, path, media=None):
+    """Recover missing session copies, including media older library sessions never imported."""
+    from pathlib import Path
+    from services.song_library import chart_media, copy_library_media
+
+    tracks = ("original_audio", "vocal_audio", "instrumental_audio")
+    missing = {key for key in tracks if session.get(key) and not os.path.isfile(session[key])}
+    if not any(session.get(key) and os.path.isfile(session[key]) for key in tracks[:2]):
+        missing.update(tracks[:2])
+    if not session.get("library_assets_imported"):
+        missing.update(key for key in ("cover_file", "bgimage_file", "video_file", "instrumental_audio")
+                       if not session.get(key))
+    if missing:
+        if media is None:
+            media = chart_media(path, require_audio=False)
+        sources = {key: media[key] for key in missing if key in media}
+        destination = Path(UPLOAD_DIR, session["id"])
+        copied = await asyncio.to_thread(copy_library_media, sources, destination, _normalize_audio_to_wav)
+        session.update(copied)
+    session["library_assets_imported"] = True
+
+
 @app.post("/api/song-library/open")
 async def open_library_chart(request: Request):
     from contextlib import ExitStack
-    from services.song_library import chart_audio, library_chart_path
+    from services.song_library import chart_media, library_chart_path
 
     _require_this_app(request)
     body = await request.json()
@@ -2037,8 +2068,10 @@ async def open_library_chart(request: Request):
         async with _library_import_lock:
             for session in sessions.values():
                 if session.get("library_chart") == str(path):
+                    await _load_library_media(session, path)
                     return await resume_specific_session(session["id"])
-            mix, vocals = chart_audio(path)
+            media = chart_media(path)
+            mix, vocals = media.get("original_audio"), media.get("vocal_audio")
             with ExitStack() as stack:
                 def upload(source, name=None):
                     if source is None:
@@ -2052,8 +2085,15 @@ async def open_library_chart(request: Request):
                     vocal_name = f"{vocals.stem} [Vocals]{vocals.suffix}"
                 result = await import_ultrastar(upload(path), upload(mix), upload(vocals, vocal_name), "")
             session_id = result["session_id"]
-            sessions[session_id]["library_chart"] = str(path)
-            save_session(session_id)
+            session = sessions[session_id]
+            try:
+                await _load_library_media(session, path, media)
+                session["library_chart"] = str(path)
+                _update_txt_asset_headers(session)
+                save_session(session_id)
+            except Exception:
+                await delete_session_endpoint(session_id)
+                raise
             return result
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2272,7 +2312,7 @@ async def download_video(session_id: str):
     path = _video_file(session) if session else None
     if not path:
         raise HTTPException(status_code=404, detail="No downloaded video")
-    return FileResponse(path, media_type="video/mp4", filename=_song_base(session) + os.path.splitext(path)[1])
+    return FileResponse(path, filename=_song_base(session) + os.path.splitext(path)[1])
 
 
 @app.get("/api/youtube/import-stream")
@@ -5954,7 +5994,7 @@ def _update_txt_asset_headers(session: dict) -> None:
 
         # --- #MP3: use Artist - Title + original extension, or remove if no original ---
         original_audio = session.get("original_audio")
-        if original_audio:
+        if original_audio and os.path.isfile(original_audio):
             mp3_name = f"{base}.mp3"
             content = _set_header(content, "MP3", mp3_name)
             log_step("TXT-HEADERS", f"Set #MP3 to {mp3_name}")
@@ -5964,13 +6004,13 @@ def _update_txt_asset_headers(session: dict) -> None:
 
         cover_file = session.get("cover_file")
         if cover_file and os.path.exists(cover_file):
-            content = _set_header(content, "COVER", f"{base} [CO].jpg")
+            content = _set_header(content, "COVER", f"{base} [CO]{os.path.splitext(cover_file)[1]}")
         else:
             content = _remove_header(content, "COVER")
 
         bg_file = session.get("bgimage_file")
         if bg_file and os.path.exists(bg_file):
-            content = _set_header(content, "BACKGROUND", f"{base} [BG].jpg")
+            content = _set_header(content, "BACKGROUND", f"{base} [BG]{os.path.splitext(bg_file)[1]}")
         else:
             content = _remove_header(content, "BACKGROUND")
 
@@ -6020,7 +6060,7 @@ def _update_txt_asset_headers(session: dict) -> None:
             content = _remove_header(content, "CREATOR")
 
         vocal_audio = session.get("vocal_audio")
-        if vocal_audio:
+        if vocal_audio and os.path.isfile(vocal_audio):
             vocals_header = f"{base} [VOC].mp3"
             content = _set_header(content, "VOCALS", vocals_header)
             log_step("TXT-HEADERS", f"Set #VOCALS to {vocals_header}")
@@ -6028,7 +6068,7 @@ def _update_txt_asset_headers(session: dict) -> None:
             content = _remove_header(content, "VOCALS")
 
         instrumental_audio = session.get("instrumental_audio")
-        if instrumental_audio:
+        if instrumental_audio and os.path.isfile(instrumental_audio):
             instrumental_header = f"{base} [INSTR].mp3"
             content = _set_header(content, "INSTRUMENTAL", instrumental_header)
             log_step("TXT-HEADERS", f"Set #INSTRUMENTAL to {instrumental_header}")
@@ -6074,7 +6114,7 @@ async def get_cover(session_id: str):
     cover_path = session.get("cover_file")
     if not cover_path or not os.path.exists(cover_path):
         raise HTTPException(status_code=404, detail="No cover image")
-    return FileResponse(cover_path, media_type="image/jpeg")
+    return FileResponse(cover_path)
 
 
 @app.delete("/api/cover/{session_id}")
@@ -6122,7 +6162,7 @@ async def get_bgimage(session_id: str):
     bg_path = session.get("bgimage_file")
     if not bg_path or not os.path.exists(bg_path):
         raise HTTPException(status_code=404, detail="No background image")
-    return FileResponse(bg_path, media_type="image/jpeg")
+    return FileResponse(bg_path)
 
 
 @app.delete("/api/bgimage/{session_id}")
@@ -6177,6 +6217,9 @@ async def get_assets_meta(session_id: str):
         "video_filename": session.get("video_filename", ""),
         "video_gap": session.get("video_gap", 0),
         "video_size": os.path.getsize(_video_file(session)) if _video_file(session) else None,
+        "cover_ext": os.path.splitext(session.get("cover_file") or "")[1],
+        "background_ext": os.path.splitext(session.get("bgimage_file") or "")[1],
+        "library_song": bool(session.get("library_chart")),
         "youtube_url": session.get("youtube_url", ""),
         "genre": session.get("genre", ""),
         "year": session.get("year", ""),
@@ -6217,7 +6260,7 @@ async def save_assets_meta(session_id: str, request: Request):
         session.pop("video_gap", None)
     # The downloaded video belongs to its link
     from services.youtube import video_id as _video_id
-    if session.get("video_file") and _video_id(youtube_url) != session.get("video_source"):
+    if session.get("video_source") and _video_id(youtube_url) != session["video_source"]:
         _drop_video(session)
     if youtube_url:
         session["youtube_url"] = youtube_url

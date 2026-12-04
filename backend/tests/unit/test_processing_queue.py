@@ -94,3 +94,31 @@ def test_restart_finishes_partial_jobs_without_repeating_completed_stages():
     submit.assert_not_called()
     generate.assert_called_once_with('partial')
     assert [item['state'] for item in queue.items()] == ['ready', 'ready']
+
+
+def test_manually_generated_chart_is_ready_for_review_after_queue_failure(tmp_path, monkeypatch):
+    import main
+    from services import bpm_detection
+
+    vocals = tmp_path / 'vocals.wav'
+    vocals.touch()
+    session = {'id': 'song', 'vocal_audio': str(vocals), 'artist': 'Singer', 'title': 'Song',
+               'processing_queue': {'state': 'failed', 'added': 1, 'error': 'No matching lyrics'}}
+    sessions = {'song': session}
+    monkeypatch.setattr(main, 'sessions', sessions)
+    monkeypatch.setattr(main.processing_queue, 'sessions', sessions)
+    monkeypatch.setattr(main, 'DOWNLOADS_DIR', str(tmp_path))
+    monkeypatch.setattr(main, 'SESSIONS_DIR', str(tmp_path))
+    monkeypatch.setattr(bpm_detection, 'detect_bpm', Mock(return_value=120))
+    monkeypatch.setattr(bpm_detection, 'get_audio_duration', Mock(return_value=30))
+    monkeypatch.setattr(bpm_detection, 'detect_beat_phase', Mock(return_value=0))
+
+    assert main.processing_queue.items()[0]['state'] == 'failed'
+    main.generate_lyrics_only('song')
+    sessions.clear()
+    main.load_sessions()
+    row, = asyncio.run(main.get_processing_queue())['items']
+    assert row['state'] == 'ready'
+    assert 'error' not in row
+    assert row['alignment'] == sessions['song']['result']['alignment_method']
+    assert json.loads(asyncio.run(main.resume_specific_session('song')).body)['has_result']

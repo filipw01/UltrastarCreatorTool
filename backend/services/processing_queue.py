@@ -87,7 +87,12 @@ class ProcessingQueue:
         for session in self.sessions.values():
             item = session.get('processing_queue')
             if item:
-                items.append({**item, 'id': session['id'], 'artist': session.get('artist'), 'title': session.get('title'),
-                              'alignment': (session.get('result') or {}).get('alignment_method'),
-                              'progress': session.get('generation_progress')})
+                result = session.get('result')
+                row = {**item, 'id': session['id'], 'artist': session.get('artist'), 'title': session.get('title'),
+                       'alignment': (result or {}).get('alignment_method'), 'progress': session.get('generation_progress')}
+                # The worker may have failed before the user completed the chart manually.
+                if row['state'] == 'failed' and result is not None:
+                    row['state'] = 'ready'
+                    row.pop('error', None)
+                items.append(row)
         return sorted(items, key=lambda item: item['added'])

@@ -88,6 +88,7 @@
 
   // Cover
   let coverPreviewUrl = null;
+  let coverExt = '.jpg';
   let coverUploading = false;
   let showCropModal = false;
   let cropImg = null;
@@ -97,6 +98,7 @@
 
   // Background image
   let bgPreviewUrl = null;
+  let bgExt = '.jpg';
   let bgUploading = false;
   let showBgCropModal = false;
   let bgCropImg = null;
@@ -119,7 +121,9 @@
   $: videoSizeLabel = hasVideoFile ? `${Math.round(videoSize / 1e6)} MB` : '';
 
   // Try to load existing assets when session is known
-  $: if ($sessionId) loadExistingAssets();
+  let assetOptionsReady = false;
+  let assetLoadError = '';
+  $: if ($sessionId) loadExistingAssets($sessionId);
 
   $: if (!$sessionId) {
     hasEditedVocals = false;
@@ -139,21 +143,21 @@
     return chartWarning;
   }
 
-  async function loadExistingAssets() {
+  async function loadExistingAssets(id) {
+    assetOptionsReady = false;
+    assetLoadError = '';
     checkChart();
-    // Probe cover
-    try {
-      const r = await fetch(getCoverUrl($sessionId));
-      if (r.ok) coverPreviewUrl = getCoverUrl($sessionId) + '?t=' + Date.now();
-    } catch (_) {}
-    // Probe bg image
-    try {
-      const r = await fetch(getBgImageUrl($sessionId));
-      if (r.ok) bgPreviewUrl = getBgImageUrl($sessionId) + '?t=' + Date.now();
-    } catch (_) {}
     // Load video meta
     try {
-      const meta = await getAssetsMeta($sessionId);
+      const meta = await getAssetsMeta(id);
+      if ($sessionId !== id) return;
+      coverExt = meta?.cover_ext || '.jpg';
+      bgExt = meta?.background_ext || '.jpg';
+      if (meta?.library_song) {
+        zipIncludeVideo = meta.video_size != null;
+        zipIncludeVocals = !!$uploadData.hasVocals;
+        zipIncludeInstrumental = !!meta.instrumental_header;
+      }
       if (meta?.video_filename) videoFilename = meta.video_filename;
       videoSize = meta?.video_size ?? null;
       if (meta?.video_gap != null) videoGap = meta.video_gap;
@@ -165,6 +169,20 @@
       else if (!editCreator) editCreator = 'Ultrastar Creator Tool';
       if (meta?.vocals_header != null) editVocals = meta.vocals_header;
       if (meta?.instrumental_header != null) editInstrumental = meta.instrumental_header;
+      assetOptionsReady = true;
+    } catch (e) {
+      if ($sessionId === id) assetLoadError = e.message || String(e);
+      return;
+    }
+    // Probe cover
+    try {
+      const r = await fetch(getCoverUrl(id));
+      if (r.ok && $sessionId === id) coverPreviewUrl = getCoverUrl(id) + '?t=' + Date.now();
+    } catch (_) {}
+    // Probe bg image
+    try {
+      const r = await fetch(getBgImageUrl(id));
+      if (r.ok && $sessionId === id) bgPreviewUrl = getBgImageUrl(id) + '?t=' + Date.now();
     } catch (_) {}
 
     if (editedVocalsProbeSession !== $sessionId) {
@@ -266,6 +284,7 @@
       coverUploading = true;
       try {
         await uploadCover($sessionId, blob);
+        coverExt = '.jpg';
         coverPreviewUrl = getCoverUrl($sessionId) + '?t=' + Date.now();
       } finally {
         coverUploading = false;
@@ -279,12 +298,13 @@
   }
 
   async function downloadCover() {
-    if (await saveWithDialog('cover', getBaseFilename() + ' [CO].jpg') !== null) return;
+    const filename = `${getBaseFilename()} [CO]${coverExt}`;
+    if (await saveWithDialog('cover', filename) !== null) return;
     const res = await fetch(getCoverUrl($sessionId));
     const blob = await res.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = getBaseFilename() + ' [CO].jpg';
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(a.href);
     notifyDownload('✓ Cover downloaded');
@@ -369,6 +389,7 @@
       bgUploading = true;
       try {
         await uploadBgImage($sessionId, blob);
+        bgExt = '.jpg';
         bgPreviewUrl = getBgImageUrl($sessionId) + '?t=' + Date.now();
       } finally {
         bgUploading = false;
@@ -382,12 +403,13 @@
   }
 
   async function downloadBg() {
-    if (await saveWithDialog('background', getBaseFilename() + ' [BG].jpg') !== null) return;
+    const filename = `${getBaseFilename()} [BG]${bgExt}`;
+    if (await saveWithDialog('background', filename) !== null) return;
     const res = await fetch(getBgImageUrl($sessionId));
     const blob = await res.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = getBaseFilename() + ' [BG].jpg';
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(a.href);
     notifyDownload('✓ Background image downloaded');
@@ -861,7 +883,7 @@
             <div class="video-input-row">
               {#if hasVideoFile}
                 <span class="asset-value">{videoFilename} · {videoSizeLabel}</span>
-                <button class="asset-action-btn danger" on:click={removeVideo} title="Remove the downloaded video">✕</button>
+                <button class="asset-action-btn danger" on:click={removeVideo} title="Remove the video from this session">✕</button>
               {:else}
                 <input
                   class="video-filename-input"
@@ -895,7 +917,7 @@
             <p class="video-gap-hint">Leave at 0 if the audio comes from this video. To skip an intro, use START in the editor.</p>
           </div>
           <label class="asset-include" title={canGetVideo ? 'Put the video in the song folder and the ZIP. It is downloaded from the YouTube link if needed' : 'Add a YouTube link first'}>
-            <input type="checkbox" bind:checked={zipIncludeVideo} disabled={!canGetVideo} />
+            <input type="checkbox" bind:checked={zipIncludeVideo} disabled={!assetOptionsReady || !canGetVideo} />
             Include
           </label>
         </div>
@@ -940,7 +962,7 @@
             {/if}
           </div>
           <label class="asset-include">
-            <input type="checkbox" bind:checked={zipIncludeVocals} />
+            <input type="checkbox" bind:checked={zipIncludeVocals} disabled={!assetOptionsReady} />
             Include
           </label>
         </div>
@@ -971,7 +993,7 @@
             {/if}
           </div>
           <label class="asset-include">
-            <input type="checkbox" bind:checked={zipIncludeInstrumental} />
+            <input type="checkbox" bind:checked={zipIncludeInstrumental} disabled={!assetOptionsReady} />
             Include
           </label>
         </div>
@@ -1007,11 +1029,11 @@
       <div class="download-header">
         <h3>Download Files</h3>
         <div class="download-header-buttons">
-          <button class="btn btn-primary download-all" on:click={exportFolder}
+          <button class="btn btn-primary download-all" disabled={!assetOptionsReady} on:click={exportFolder}
             title={`A folder "${baseFilename}" with the ticked files`}>
             📁 Export to folder{inTauriApp ? '…' : ''}
           </button>
-          <button class="btn btn-secondary download-all" on:click={downloadZip} title="The same files as one .zip, to pass on">
+          <button class="btn btn-secondary download-all" disabled={!assetOptionsReady} on:click={downloadZip} title="The same files as one .zip, to pass on">
             📦 Download ZIP
           </button>
           {#if !inTauriApp}
@@ -1020,8 +1042,14 @@
         </div>
       </div>
 
+      {#if assetLoadError}
+        <div class="info-banner" role="alert">
+          <span>Couldn’t load the song’s export options. {assetLoadError}</span>
+          <button class="link-btn" on:click={() => loadExistingAssets($sessionId)}>Retry</button>
+        </div>
+      {/if}
       <div class="download-grid">
-        <button class="download-btn" on:click={() => downloadFile('txt')}>
+        <button class="download-btn" disabled={!assetOptionsReady} on:click={() => downloadFile('txt')}>
           <span class="file-icon">📄</span>
           <span class="file-name">Ultrastar .txt</span>
           <span class="file-desc">Note file for Ultrastar players</span>
@@ -1068,7 +1096,7 @@
         <button class="download-btn" on:click={downloadVideo} disabled={!canGetVideo}>
           <span class="file-icon">🎬</span>
           <span class="file-name">Video</span>
-          <span class="file-desc">{hasVideoFile ? `Downloaded from YouTube, ${videoSizeLabel}` : canGetVideo ? 'Downloads from the YouTube link, up to 1080p' : 'Add a YouTube link first'}</span>
+          <span class="file-desc">{hasVideoFile ? `Video file, ${videoSizeLabel}` : canGetVideo ? 'Downloads from the YouTube link, up to 1080p' : 'Add a YouTube link first'}</span>
         </button>
 
         {#if $generationResult?.summary_file}
