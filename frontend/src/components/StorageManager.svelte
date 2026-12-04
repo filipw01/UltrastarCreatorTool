@@ -179,7 +179,7 @@
                   <button
                     class="sm-btn sm-btn-danger sm-btn-sm"
                     on:click={() => doDelete(s.id)}
-                    disabled={deletingId === s.id}
+                    disabled={deletingId === s.id || s.queue_active}
                     title="Delete session and all its files"
                   >
                     {deletingId === s.id ? '⏳' : '🗑'}

@@ -1,4 +1,5 @@
 <script>
+  import YouTubeSearch from './YouTubeSearch.svelte';
   import TransferModal from './TransferModal.svelte';
   import { sessionId, uploadData, currentStep, isProcessing, processingStatus, errorMessage, lyricsData, generationResult, generationLog, generationShowPreview } from '../stores/appStore.js';
   import SongNameModal from './SongNameModal.svelte';
@@ -366,7 +367,7 @@
         </div>
 
         <div class="youtube-import">
-          <p class="upload-hint">or from a YouTube link</p>
+          <p class="upload-hint">or from YouTube</p>
           <div class="youtube-row">
             <input type="url" bind:value={youtubeLink} placeholder="https://www.youtube.com/watch?v=…"
                    aria-label="YouTube link" disabled={$isProcessing}
@@ -374,6 +375,10 @@
             <button class="btn btn-browse" on:click={handleYouTube}
                     disabled={$isProcessing || !youtubeLink.trim()}>⬇ Download</button>
           </div>
+          <YouTubeSearch disabled={$isProcessing} on:select={(e) => {
+            youtubeLink = e.detail;
+            handleYouTube();
+          }} />
           <p class="youtube-note">Audio only. Only download songs you have the right to use.</p>
         </div>
       {/if}

@@ -44,6 +44,14 @@ The app isn't code-signed yet, so your system warns you the first time:
 **Coming from a version before 5.0?** Export the songs you want to keep as a ZIP, close and uninstall the old app, then
 install this one.
 
+## In this fork
+
+- Choose your UltraStar songs folder on the home screen and search for a chart to open in the editor.
+- Add several audio files to the processing queue. Keep the app open while it separates vocals, looks up lyrics and generates charts. Review each song from the queue.
+- Search YouTube by artist or title when creating a song or importing a chart. Select a result to use its audio.
+
+These features are available when running this fork from source.
+
 ## What's new in 5.0
 
 - **Duets:** duet songs stay intact, both singers are shown, and you edit one at a time
@@ -86,7 +94,7 @@ To run the app from the source code you need Python 3.12, Node.js 18 or newer, a
 (macOS: `brew install ffmpeg`).
 
 ```bash
-git clone https://github.com/retotito/UltrastarCreatorTool.git
+git clone https://github.com/filipw01/UltrastarCreatorTool.git
 cd UltrastarCreatorTool
 
 # Backend

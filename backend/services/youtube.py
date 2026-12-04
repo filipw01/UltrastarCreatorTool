@@ -1,7 +1,7 @@
-"""YouTube links in Step 1: the video's details and its audio, through yt-dlp.
+"""Find YouTube videos and get the selected video's details and audio through yt-dlp.
 
-Only an 11-character video id ever reaches yt-dlp (after "--"), so nothing a user types can become
-a yt-dlp option. yt-dlp and QuickJS come from `download_tools`; FFmpeg is the app's own.
+Searches and validated video links are passed as a single argument after "--".
+yt-dlp and QuickJS come from `download_tools`; FFmpeg is the app's own.
 """
 
 import glob
@@ -22,6 +22,7 @@ HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
          "www.youtube-nocookie.com", "youtu.be"}
 INSPECT_TIMEOUT_SEC = 120
 DOWNLOAD_TIMEOUT_SEC = 1800
+_install_lock = threading.Lock()
 # For the game: H.264 and AAC play everywhere, up to 1080p. YouTube's best is often AV1 or VP9, riskier on old computers.
 VIDEO_FORMAT = "bv*[vcodec^=avc1][height<=1080]+ba[ext=m4a]/b[vcodec^=avc1][height<=1080]/bv*[height<=1080]+ba/b[height<=1080]/b"
 
@@ -285,10 +286,12 @@ class YouTube:
         self._popen = popen
 
     def _programs(self, update: bool = False) -> _Programs:
-        try:
-            return _Programs(self.tools.ensure("yt-dlp", update=update), self.tools.ensure("quickjs", update=update))
-        except ToolError as error:
-            raise YouTubeError(str(error)) from error
+        # A search and an import can both be the first call. They share the installer and its manifest.
+        with _install_lock:
+            try:
+                return _Programs(self.tools.ensure("yt-dlp", update=update), self.tools.ensure("quickjs", update=update))
+            except ToolError as error:
+                raise YouTubeError(str(error)) from error
 
     def _base_args(self, programs: _Programs) -> List[str]:
         args = [programs.yt_dlp, "--ignore-config", "--no-playlist", "--color", "never",
@@ -316,22 +319,46 @@ class YouTube:
             log_step("YOUTUBE", "Retrying with the updated yt-dlp")
             return attempt(updated)
 
+    def _metadata(self, target: str, *options: str) -> dict:
+        def attempt(programs):
+            args = self._base_args(programs) + ["--skip-download", "--dump-single-json", *options, "--", target]
+            try:
+                result = self._run(args, capture_output=True, text=True, timeout=INSPECT_TIMEOUT_SEC)
+            except subprocess.TimeoutExpired as e:
+                raise YouTubeError("YouTube took too long to respond. Try again.", retryable=False) from e
+            if result.returncode != 0:
+                raise explain(result.stderr)
+            try:
+                data = json.loads(result.stdout)
+                if isinstance(data, dict):
+                    return data
+            except ValueError:
+                pass
+            raise YouTubeError("yt-dlp's answer couldn't be read. Try again.")
+        return self._with_update(attempt)
+
     def inspect(self, vid: str) -> dict:
         """The video's details (no download). Raises YouTubeError."""
         if not ID.match(vid or ""):
             raise YouTubeError("That isn't a YouTube video.", retryable=False)
+        return self._metadata(watch_url(vid))
 
-        def attempt(programs):
-            result = self._run(self._base_args(programs) + ["--skip-download", "--dump-single-json", "--",
-                                                            watch_url(vid)],
-                               capture_output=True, text=True, timeout=INSPECT_TIMEOUT_SEC)
-            if result.returncode != 0:
-                raise explain(result.stderr)
-            try:
-                return json.loads(result.stdout)
-            except ValueError:
-                raise YouTubeError("yt-dlp's answer couldn't be read. Try again.")
-        return self._with_update(attempt)
+    def search(self, query: str) -> List[dict]:
+        """A short list of videos in YouTube's search order, without downloading or inspecting each one."""
+        query = query.strip() if isinstance(query, str) else ""
+        if not query or len(query) > 200 or "\x00" in query:
+            raise YouTubeError("Enter a song or artist name of up to 200 characters.", retryable=False)
+        playlist = self._metadata(f"ytsearch8:{query}", "--flat-playlist")
+        videos = []
+        for entry in playlist.get("entries") or []:
+            if not isinstance(entry, dict) or not ID.fullmatch(entry.get("id") or ""):
+                continue
+            if not entry.get("title") or entry.get("live_status") in ("is_live", "is_upcoming"):
+                continue
+            videos.append({"url": watch_url(entry["id"]), "title": entry["title"],
+                           "channel": entry.get("channel") or entry.get("uploader") or "",
+                           "duration": entry.get("duration")})
+        return videos
 
     def subtitles(self, vid: str, track: dict, folder: str) -> str:
         """One subtitle track (see subtitle_tracks) as WebVTT text, no video downloaded. Raises YouTubeError."""

@@ -1,9 +1,11 @@
 # YouTube Import (Step 1)
 
-> **Status:** Current · **Last updated:** 2026-10-27
+> **Status:** Current · **Last updated:** 2026-12-04
 
-Paste a YouTube link in Step 1's **Full Mix** card instead of uploading a file and press **⬇ Download**: the app
-downloads **only the audio** as the full mix. Vocal separation and everything after work as with an uploaded file.
+Open **Search YouTube** in Step 1's **Full Mix** card and enter an artist or song title. Results show the video
+title, channel and duration when available. Choose **Download** beside the recording you want, or paste a link
+directly into the card. The app downloads the audio as the full mix. Vocal separation and everything after work
+as with an uploaded file.
 
 Uploads and downloads look the same: a window with a spinner and progress blocks the page until the file is there,
 then "Which song is this?" asks for artist, title and language(s), and the card shows the file as
@@ -13,7 +15,7 @@ the card removes the file to upload or download another one.
 
 ## Importing a chart with its audio from YouTube
 
-The start screen's **Import** panel takes the full mix from YouTube too: the Full Mix card has a link field, filled in
+The start screen's **Import** panel offers the same search. Its Full Mix card also has a link field, filled in
 from the chosen .txt's video (`#VIDEO:v=<id>,…` as USDB charts have it, or a `#YOUTUBE` link), and **⬇ Download**
 gets the audio (the same busy window, `TransferModal.svelte`, and stream as above, into a new session); the card then shows the file, ✕
 removes it (and that session). **Import Song** sends that `session_id` to `/api/import` instead of an audio file: the
@@ -84,8 +86,8 @@ Downloads run in the shared busy window with progress and Cancel.
 
 ## Safety
 
-- Only an 11-character video id reaches yt-dlp, after `--`; links are checked against YouTube's hosts
-  (`services/youtube.py` `video_id`), so nothing typed can become a yt-dlp option.
+- Search terms are passed to yt-dlp in one `ytsearch8:` argument after `--`. The search reads up to eight results
+  with `--flat-playlist`. Selecting a result uses the same validated video link and download flow as pasting a link.
 - yt-dlp runs with `--ignore-config`, `--no-playlist` and only the bundled QuickJS (`--no-js-runtimes`).
 - The UI notes that users should only download songs they have the right to use (YouTube's terms forbid downloads).
 

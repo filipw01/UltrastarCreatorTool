@@ -83,6 +83,14 @@ export async function resumeSession(sessionId, { silent = false } = {}) {
   return request('POST', `/resume/${sessionId}`, null, false, silent);
 }
 
+export function listLibraryCharts(folder) {
+  return request('POST', '/song-library', { folder }, false, true);
+}
+
+export function openLibraryChart(folder, chart) {
+  return request('POST', '/song-library/open', { folder, chart });
+}
+
 /** Imports a chart with its audio. `sessionId`: a session whose full mix was just downloaded from YouTube. */
 export async function importUltrastar(txtFile, audioFile, vocalFile, sessionId = '') {
   const form = new FormData();
@@ -101,6 +109,17 @@ export async function uploadAudio(file, signal = null) {
   const form = new FormData();
   form.append('audio', file);
   return request('POST', '/upload', form, true, false, signal);
+}
+
+export function queueSong(file, language) {
+  const form = new FormData();
+  form.append('audio', file);
+  form.append('queue_language', language);
+  return request('POST', '/upload', form, true);
+}
+
+export function getProcessingQueue() {
+  return request('GET', '/processing-queue', null, false, true);
 }
 
 export async function extractVocals(sessionId, signal = null) {
@@ -124,6 +143,10 @@ export function streamExtractVocals(sessionId, onEvent, engine = 'demucs') {
     es.close();
   };
   return () => es.close();
+}
+
+export async function searchYouTube(query, signal = null) {
+  return request('POST', '/youtube/search', { query }, false, false, signal);
 }
 
 export async function inspectYouTube(url, signal = null) {

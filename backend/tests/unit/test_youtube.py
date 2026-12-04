@@ -192,6 +192,47 @@ def completed(stdout="", stderr="", code=0):
     return subprocess.CompletedProcess([], code, stdout, stderr)
 
 
+def test_search_returns_video_choices_without_downloading_anything():
+    seen = []
+
+    def run(args, **kwargs):
+        seen.append(args)
+        return completed(json.dumps({"entries": [
+            {"id": "_KztNIg4cvE", "title": "A - B", "channel": "Official", "duration": 207},
+            None, {"id": "not-a-video-id", "title": "Playlist"},
+            {"id": "x" * 11, "title": "Upcoming show", "live_status": "is_upcoming"},
+            {"id": "y" * 11, "title": "A cover", "uploader": "Singer"},
+        ]}))
+
+    videos = YouTube(FakeTools(), None, run=run).search("  --version café  ")
+    assert videos == [
+        {"url": "https://www.youtube.com/watch?v=_KztNIg4cvE", "title": "A - B", "channel": "Official", "duration": 207},
+        {"url": "https://www.youtube.com/watch?v=yyyyyyyyyyy", "title": "A cover", "channel": "Singer", "duration": None},
+    ]
+    assert len(seen) == 1
+    assert "--flat-playlist" in seen[0] and "--skip-download" in seen[0]
+    assert seen[0][-2:] == ["--", "ytsearch8:--version café"]
+
+
+@pytest.mark.parametrize("query", ["  ", "x" * 201, "a\x00b", None])
+def test_search_validates_the_query_before_starting_the_tools(query):
+    with pytest.raises(YouTubeError, match="Enter a song or artist"):
+        YouTube(FakeTools(), None, run=lambda *a, **k: pytest.fail("unexpected call")).search(query)
+
+
+def test_search_can_return_no_matches():
+    yt = YouTube(FakeTools(), None, run=lambda *a, **k: completed('{"entries": []}'))
+    assert yt.search("unknown song") == []
+
+
+def test_search_reports_a_timeout():
+    def timed_out(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    with pytest.raises(YouTubeError, match="too long"):
+        YouTube(FakeTools(), None, run=timed_out).search("Song")
+
+
 def test_inspect_passes_only_the_id_after_double_dash():
     seen = []
 

@@ -1,14 +1,20 @@
 <script>
-  import { onMount } from 'svelte';
+  import YouTubeSearch from './YouTubeSearch.svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { currentStep, sessionId, uploadData, lyricsData, generationResult, resetSession } from '../stores/appStore.js';
   import { checkHealth, listSessions, deleteSession, importUltrastar, resumeSession, getAudioUrl, inspectYouTube, streamYouTubeImport } from '../services/api.js';
   import { showConfirm } from '../stores/dialogStore.js';
   import StorageManager from './StorageManager.svelte';
+  import SongLibrary from './SongLibrary.svelte';
+  import ProcessingQueue from './ProcessingQueue.svelte';
   import TransferModal from './TransferModal.svelte';
   import { isDuet, singerNames, chartHeaders } from '../lib/ultrastar.js';
   import { resetEditorState } from '../lib/editorPrefs.js';
 
   let showStorage = false;
+  let showQueue = false;
+  let sessionRefresh;
+  let sessionRequest = 0;
   let sessions = [];
   let loading = true;
   let backendOnline = false;
@@ -53,12 +59,29 @@
   });
 
   async function loadSessions() {
+    const request = ++sessionRequest;
+    clearTimeout(sessionRefresh);
     try {
       const data = await listSessions();
+      if (request !== sessionRequest) return;
       sessions = data.sessions || [];
+      if (!showQueue && sessions.some(session => session.queue_active)) {
+        sessionRefresh = setTimeout(loadSessions, 3000);
+      }
     } catch {
-      sessions = [];
+      if (request === sessionRequest) sessions = [];
     }
+  }
+
+  onDestroy(() => {
+    sessionRequest++;
+    clearTimeout(sessionRefresh);
+  });
+
+  function toggleQueue() {
+    if (showImportPanel) toggleImportPanel();
+    showQueue = !showQueue;
+    if (!showQueue) loadSessions();
   }
 
   function startNewSong() {
@@ -90,8 +113,8 @@
       if (data.has_result) {
         generationResult.set(data.result || {});
         currentStep.set(4);
-      } else if (data.has_lyrics) {
-        currentStep.set(2); // Step 3 is now a modal triggered from Step 2
+      } else if (session.state === 'failed' && !hasVocals) {
+        currentStep.set(1);
       } else {
         currentStep.set(2);
       }
@@ -133,6 +156,7 @@
 
   // Import: 3 explicit file slots
   function toggleImportPanel() {
+    if (showQueue) toggleQueue();
     showImportPanel = !showImportPanel;
     if (!showImportPanel) {
       discardDownload();
@@ -242,28 +266,8 @@
     try {
       const data = await importUltrastar(importTxtFile, importMixFile, importVocalFile, importDownloaded?.sessionId || '');
       importDownloaded = null;   // the session is the imported song now
-      sessionId.set(data.session_id);
-      const hasVocals = !!data.has_vocals;
-      const hasOriginal = !!data.has_original;
-      uploadData.set({
-        filename: data.filename,
-        hasVocals,
-        vocalsFilename: data.vocals_filename || null,
-        hasOriginal,
-        vocalUrl: hasVocals ? getAudioUrl(data.session_id, 'vocals') : (hasOriginal ? getAudioUrl(data.session_id, 'original') : null),
-      });
-      lyricsData.set({
-        text: data.lyrics || '',
-        artist: data.artist || '',
-        title: data.title || '',
-        language: data.language || 'en',
-        syllableCount: data.syllable_count || 0,
-        lineCount: data.line_count || 0,
-        preview: [],
-      });
-      generationResult.set(data.result || {});
       resetEditorState(data.session_id);
-      currentStep.set(4); // Go straight to editor
+      enterEditor(data); // Go straight to editor
     } catch (e) {
       const msg = e.message || 'Import failed';
       // Show .txt-related errors inline on the txt slot
@@ -277,6 +281,31 @@
     } finally {
       importing = false;
     }
+  }
+
+  function enterEditor(data) {
+    sessionId.set(data.session_id);
+    const hasVocals = !!data.has_vocals;
+    const hasOriginal = !!data.has_original;
+    uploadData.set({
+      filename: data.filename,
+      hasVocals,
+      vocalsFilename: data.vocals_filename || null,
+      hasOriginal,
+      vocalUrl: hasVocals ? getAudioUrl(data.session_id, 'vocals') : (hasOriginal ? getAudioUrl(data.session_id, 'original') : null),
+    });
+    lyricsData.set({
+      text: data.lyrics || '',
+      artist: data.artist || '',
+      title: data.title || '',
+      language: data.language || 'en',
+      language2: data.language2 || '',
+      syllableCount: data.syllable_count || 0,
+      lineCount: data.line_count || 0,
+      preview: [],
+    });
+    generationResult.set(data.result || {});
+    currentStep.set(4);
   }
 
   function formatTime(timestamp) {
@@ -346,6 +375,14 @@
     </button>
   </div>
 
+  <button class="queue-toggle" on:click={toggleQueue} aria-expanded={showQueue}
+    disabled={!backendOnline || importing || importDownloading}>
+    {showQueue ? 'Close processing queue' : 'Process a queue of songs'}
+  </button>
+  {#if showQueue}
+    <ProcessingQueue {openSession} on:change={loadSessions} />
+  {/if}
+
   {#if showImportPanel}
     <div class="import-panel">
       <div class="import-slots">
@@ -399,6 +436,11 @@
                 title="Download the video's audio as the full mix">⬇ Download</button>
             </div>
             {#if importYouTubeFromChart}<span class="slot-note">Link from the .txt</span>{/if}
+            <YouTubeSearch disabled={importDownloading || importing} on:select={(e) => {
+              importYouTube = e.detail;
+              importYouTubeFromChart = false;
+              handleImportDownload();
+            }} />
           {/if}
         </div>
 
@@ -443,24 +485,28 @@
     </div>
   {/if}
 
+  {#if backendOnline && !showImportPanel}
+    <SongLibrary on:open={(event) => enterEditor(event.detail)} />
+  {/if}
+
   <!-- Recent Sessions -->
   {#if sessions.length > 0}
     <div class="recent">
       <h2>Recent Sessions</h2>
       <div class="session-list">
         {#each sessions as session}
-          <button class="session-row" on:click={() => openSession(session)}>
-            <div class="session-info">
+          <div class="session-row">
+            <button class="session-info" disabled={session.queue_active} on:click={() => openSession(session)}>
               <span class="session-title">{session.artist || 'Unknown'} — {session.title || 'Untitled'}
                 {#if session.duet}<span class="duet-badge" title={duetLabel(session.duet)}>🎤 Duet</span>{/if}
               </span>
               <span class="session-meta">
-                <span class="session-status" style="color: {getStatusColor(session.status)}">{getStatusLabel(session.status)}</span>
+                <span class="session-status" style="color: {getStatusColor(session.status)}">{session.queue_active ? 'In processing queue' : getStatusLabel(session.status)}</span>
                 <span class="session-time">{formatTime(session.created_at)}</span>
               </span>
-            </div>
-            <button class="session-delete" on:click={(e) => removeSession(e, session)} title="Delete session">✕</button>
-          </button>
+            </button>
+            <button class="session-delete" disabled={session.queue_active} on:click={(e) => removeSession(e, session)} title="Delete session">✕</button>
+          </div>
         {/each}
       </div>
     </div>
@@ -854,7 +900,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.75rem 1rem;
+    padding: 0 0.5rem 0 0;
     background: #161b22;
     border: 1px solid #21262d;
     border-radius: 8px;
@@ -872,11 +918,34 @@
   }
 
   .session-info {
+    background: transparent;
+    border: 0;
+    color: inherit;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+    padding: 0.75rem 1rem;
+    flex: 1;
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
     min-width: 0;
   }
+
+  .session-row button:disabled { cursor: default; opacity: 0.65; }
+
+  .queue-toggle {
+    display: block;
+    margin: 0 auto 1.5rem;
+    padding: 0.55rem 1rem;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    background: #21262d;
+    color: #c9d1d9;
+    font: inherit;
+    cursor: pointer;
+  }
+  .queue-toggle:disabled { opacity: 0.5; cursor: default; }
 
   .session-title {
     font-size: 0.95rem;

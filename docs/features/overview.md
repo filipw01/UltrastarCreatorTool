@@ -5,6 +5,7 @@
 What the app can do, in full. The short version is in the [README](../../README.md).
 
 ## AI Pipeline
+- **Processing queue** — on Home, choose **Process a queue of songs**, select the lyrics language, and add audio files with artist and title tags or names like `Artist - Title.mp3`. The app processes one song at a time and saves each chart for review. A failed song stays available for manual editing while the queue continues.
 - **Vocal separation** — Demucs v4, or optionally Mel-Band RoFormer, which is slower but much cleaner where voices overlap
 - **Forced alignment** — aligns your lyrics directly to the vocals, in every script, with a model tuned for singing
 - **Notes** — a note model (GAME) and neural pitch detection (FCPE) find each syllable's pitch; octave errors are checked against repeated lines
@@ -61,9 +62,10 @@ What the app can do, in full. The short version is in the [README](../../README.
 
 ## Project Management
 - **Project launcher** — create, open, rename, and delete song projects
+- **Song library** — choose your UltraStar songs folder on Home, then search its subfolders by artist, title or filename. Opening a chart copies its mix and optional vocals into an editing session. Select it again to resume your edits. Use Export to write your finished chart.
 - **Session persistence** — projects survive server restarts
 - **Import** — existing charts with their duets, video link and notes kept; USDB's pitches are converted automatically
-- **YouTube link** — instead of uploading a file: audio, artist, title and language come from the video
+- **YouTube import** — search for a recording or paste its link to get audio, artist, title and language from the video
 
 ## Export
 - **Song Assets** — attach a cover image (480×480), background image (1920×1080), and video filename to the song; both images go through an interactive **crop tool** (pan + zoom) before upload

@@ -1,0 +1,106 @@
+<script>
+  import { createEventDispatcher, onMount } from 'svelte';
+  import { SUPPORTED_LANGUAGES } from '../lib/languages.ts';
+  import { getProcessingQueue, queueSong } from '../services/api.js';
+
+  export let openSession;
+  const dispatch = createEventDispatcher();
+  const states = {
+    waiting: 'Waiting', separating: 'Separating vocals', lyrics: 'Finding lyrics',
+    generating: 'Generating chart', ready: 'Ready to review', failed: 'Needs attention',
+  };
+  const steps = { tempo: 'Finding tempo', pitch: 'Finding pitches', align: 'Aligning lyrics', notes: 'Building notes', write: 'Writing chart' };
+  let filesInput;
+  let language = 'en';
+  let uploading = '';
+  let uploadErrors = [];
+  let connectionError = '';
+  let items = [];
+
+  onMount(() => {
+    let mounted = true;
+    let timer;
+    let previousStates = '';
+    async function poll() {
+      try {
+        const data = await getProcessingQueue();
+        if (!mounted) return;
+        items = data.items;
+        connectionError = '';
+        const states = items.map(item => `${item.id}:${item.state}`).join(',');
+        if (states !== previousStates) dispatch('change');
+        previousStates = states;
+      } catch (error) {
+        if (mounted) connectionError = error.message;
+      } finally {
+        if (mounted) timer = setTimeout(poll, 2000);
+      }
+    }
+    poll();
+    return () => { mounted = false; clearTimeout(timer); };
+  });
+
+  async function addFiles(event) {
+    const files = Array.from(event.currentTarget.files);
+    event.currentTarget.value = '';
+    const batchLanguage = language;
+    uploadErrors = [];
+    for (const [index, file] of files.entries()) {
+      uploading = `Adding ${index + 1} of ${files.length} · ${file.name}`;
+      try {
+        await queueSong(file, batchLanguage);
+      } catch (error) {
+        uploadErrors = [...uploadErrors, `${file.name} — ${error.message}`];
+      }
+    }
+    uploading = '';
+    dispatch('change');
+  }
+</script>
+
+<section aria-label="Processing queue" class="queue">
+  <p>Select audio tagged with the artist and title or named “Artist - Title”. Songs run one at a time using Demucs, matching lyrics from LRCLIB, and the chart generator.</p>
+  <div class="controls">
+    <label>Song language
+      <select bind:value={language} disabled={!!uploading}>
+        {#each SUPPORTED_LANGUAGES as entry}<option value={entry.code}>{entry.label}</option>{/each}
+      </select>
+    </label>
+    <input hidden type="file" multiple accept="audio/*,.wav,.mp3,.ogg,.m4a,.flac,.opus" bind:this={filesInput} on:change={addFiles} />
+    <button disabled={!!uploading} on:click={() => filesInput.click()}>Add audio files…</button>
+  </div>
+  {#if uploading}<p role="status">{uploading}</p>{/if}
+  {#each uploadErrors as error}<p class="error" role="alert">{error}</p>{/each}
+  {#if connectionError}<p class="error" role="alert">{connectionError}</p>{/if}
+  {#if items.length}
+    <ol>
+      {#each items as item (item.id)}
+        <li>
+          <div>
+            <strong>{[item.artist, item.title].filter(Boolean).join(' – ') || item.filename}</strong>
+            <span>{(item.state === 'generating' && steps[item.progress?.step]) || states[item.state]}{item.state === 'generating' && item.progress?.percent != null ? ` · ${item.progress.percent}%` : ''}</span>
+            {#if item.error}<small class="error">{item.error}</small>{:else if item.alignment}<small>{item.alignment}</small>{/if}
+          </div>
+          {#if item.state === 'ready' || item.state === 'failed'}
+            <button on:click={() => openSession(item)}>{item.state === 'ready' ? 'Review chart' : 'Open song'}</button>
+          {/if}
+        </li>
+      {/each}
+    </ol>
+  {/if}
+</section>
+
+<style>
+  .queue { background: #161b22; color: #d3dae3; border: 1px solid #30363d; border-radius: 10px; padding: 1rem; margin-bottom: 1.5rem; }
+  p { margin: 0 0 .75rem; line-height: 1.5; font-size: .88rem; }
+  .controls, label { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+  select, button { font: inherit; color: inherit; background: #21262d; border: 1px solid #484f58; border-radius: 5px; padding: .4rem .6rem; }
+  button { cursor: pointer; color: #90caf9; }
+  button:disabled { opacity: .5; }
+  ol { list-style: none; padding: 0; margin-bottom: 0; }
+  li { border-top: 1px solid #30363d; padding: .65rem 0; display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
+  li div { min-width: 0; overflow-wrap: anywhere; }
+  li button { flex-shrink: 0; }
+  span, small { display: block; color: #a7b3c2; font-size: .85rem; }
+  .error { color: #ffaba2; }
+</style>

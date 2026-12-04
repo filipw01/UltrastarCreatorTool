@@ -54,6 +54,7 @@ def _fix_frozen_path():
 
 
 _fix_frozen_path()
+import asyncio
 import time
 import math
 import json
@@ -78,6 +79,7 @@ from utils.error_handler import (
     ServiceError,
 )
 from services.http_range import RangeNotSatisfiable, parse_range
+from services.processing_queue import ProcessingQueue, queue_active
 from services.hf_cache import fix_windows_cache
 from services.ultrastar import video_assets_from_headers, video_gap_header
 
@@ -152,11 +154,17 @@ def save_session(session_id: str):
     if not session:
         return
     path = os.path.join(SESSIONS_DIR, f"{session_id}.json")
+    pending_path = None
     try:
-        with open(path, "w", encoding="utf-8") as f:
+        # A shutdown during an overnight run must leave the last complete checkpoint readable.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=SESSIONS_DIR, delete=False) as f:
+            pending_path = f.name
             json.dump(session, f, default=str)
+        os.replace(pending_path, path)
     except Exception as e:
         log_step("PERSIST", f"Failed to save session {session_id}: {e}")
+    finally:
+        _safe_unlink(pending_path)
 
 
 def _safe_unlink(path: str):
@@ -253,6 +261,8 @@ def _prune_patched_vocal_files(session_id: str, keep_last: int = 1):
 def _prune_all_sessions_patched_vocals(keep_last: int = 1):
     """Apply patched-vocal retention policy to every loaded session."""
     for sid in list(sessions.keys()):
+        if queue_active(sessions[sid]):
+            continue
         try:
             _prune_patched_vocal_files(sid, keep_last=keep_last)
         except Exception:
@@ -856,6 +866,7 @@ async def list_all_sessions():
             "status": "generated" if has_result else s.get("status", "unknown"),
             "created_at": s.get("created_at", 0),
             "has_result": has_result,
+            "queue_active": queue_active(s),
             "duet": s.get("duet"),   # the singers' names, or None
         })
     # Sort newest first
@@ -869,6 +880,8 @@ async def delete_session_endpoint(session_id: str):
     session = sessions.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    if queue_active(session):
+        raise HTTPException(status_code=409, detail="This song is in the processing queue")
 
     # Remove session file
     session_file = os.path.join(SESSIONS_DIR, f"{session_id}.json")
@@ -1202,6 +1215,7 @@ async def get_storage_info():
             "artist": s.get("artist", "Unknown"),
             "title": s.get("title", "Untitled"),
             "status": "generated" if result else s.get("status", "unknown"),
+            "queue_active": queue_active(s),
             "created_at": s.get("created_at", 0),
             "total_size_bytes": total_size,
             "files": files,
@@ -1263,6 +1277,8 @@ async def get_storage_info():
 @app.post("/api/cleanup-orphans")
 async def cleanup_orphans():
     """Delete download files not referenced by any active session."""
+    if any(s.get("status") == "generating" for s in sessions.values()):
+        raise HTTPException(status_code=409, detail="A chart is being written. Try cleanup after generation.")
     all_referenced = set()
     for s in sessions.values():
         r = s.get("result") or {}
@@ -1347,6 +1363,8 @@ async def resume_specific_session(session_id: str):
     session = sessions.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    if queue_active(session):
+        raise HTTPException(status_code=409, detail="This song is in the processing queue")
 
     vocal = session.get("vocal_audio")
     original = session.get("original_audio")
@@ -1522,7 +1540,8 @@ async def import_ultrastar(
     # Read .txt content; relative pitches (USDB: C4 = 0) as MIDI numbers like the app's own charts (C4 = 60)
     from services.ultrastar import strip_added_hyphens, to_midi_pitches
     # One line ending inside the app: a CRLF file written with newline="\r\n" below would get \r\r\n, read as blank lines
-    txt_content = (await txt_file.read()).decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    from services.song_library import decode_chart
+    txt_content = decode_chart(await txt_file.read()).replace("\r\n", "\n").replace("\r", "\n")
     txt_content = strip_added_hyphens(txt_content)
     txt_content, pitches_shifted = to_midi_pitches(txt_content)
     if pitches_shifted:
@@ -1610,9 +1629,8 @@ async def import_ultrastar(
         txt_content = _set_header(txt_content, "P1", parsed["duet"]["p1"])
         txt_content = _set_header(txt_content, "P2", parsed["duet"]["p2"])
 
-    # Save the .txt to downloads
-    timestamp = int(time.time())
-    txt_filename = f"song_{timestamp}.txt"
+    # Give each imported chart its own file, including simultaneous imports.
+    txt_filename = f"song_{session_id}.txt"
     txt_path = os.path.join(DOWNLOADS_DIR, txt_filename)
     with open(txt_path, "w", encoding="utf-8", newline="\r\n") as f:
         f.write(txt_content)
@@ -1716,21 +1734,23 @@ async def new_session():
 
 
 @app.post("/api/upload")
-async def upload_audio(audio: UploadFile = File(...)):
+async def upload_audio(audio: UploadFile = File(...), queue_language: str = Form("")):
     """Upload an audio file (MP3/WAV/M4A etc). Converts to 44100Hz MP3 for universal compatibility."""
+    orig_filename = (audio.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    if orig_filename in ("", ".", ".."):
+        raise HTTPException(status_code=400, detail="A filename is required")
     session_id = str(uuid.uuid4())[:8]
 
     session_dir = os.path.join(UPLOAD_DIR, session_id)
     os.makedirs(session_dir, exist_ok=True)
 
-    orig_filename = audio.filename
     file_path = os.path.join(session_dir, orig_filename)
     with open(file_path, "wb") as f:
-        content = await audio.read()
-        f.write(content)
-    _require_audio(file_path, remove=session_dir)
+        await asyncio.to_thread(shutil.copyfileobj, audio.file, f)
+        size = f.tell()
+    await asyncio.to_thread(_require_audio, file_path, remove=session_dir)
 
-    sessions[session_id] = {
+    session = {
         "id": session_id,
         "original_audio": None,
         "vocal_audio": None,
@@ -1739,19 +1759,23 @@ async def upload_audio(audio: UploadFile = File(...)):
         "created_at": time.time(),
     }
     # Before the WAV conversion, which drops the tags.
-    details = _apply_song_details(sessions[session_id], file_path, orig_filename)
-    file_path, orig_filename = _normalize_audio_to_wav(file_path, orig_filename)
-    sessions[session_id]["original_audio"] = file_path
+    details = await asyncio.to_thread(_apply_song_details, session, file_path, orig_filename)
+    file_path, orig_filename = await asyncio.to_thread(_normalize_audio_to_wav, file_path, orig_filename)
+    session["original_audio"] = file_path
+    sessions[session_id] = session
 
-    log_step("UPLOAD", f"Session {session_id}: {audio.filename} → {orig_filename} ({len(content)} bytes), "
+    log_step("UPLOAD", f"Session {session_id}: {audio.filename} → {orig_filename} ({size} bytes), "
                        f"song: {details['artist']} - {details['title']}")
-    save_session(session_id)
+    if queue_language:
+        processing_queue.enqueue(session, orig_filename, queue_language)
+    else:
+        save_session(session_id)
 
     return {
         "status": "ok",
         "session_id": session_id,
         "filename": orig_filename,
-        "size": len(content),
+        "size": size,
         **details,
     }
 
@@ -1820,6 +1844,16 @@ def _language_header(language, language2=None) -> str:
 def _safe_filename(name: str) -> str:
     from services.song_files import safe_filename
     return safe_filename(name)
+
+
+@app.post("/api/youtube/search")
+async def youtube_search(body: dict):
+    import asyncio
+    from services.youtube import YouTubeError
+    try:
+        return {"results": await asyncio.to_thread(_youtube().search, body.get("query"))}
+    except YouTubeError as e:
+        raise ServiceError("YouTube search", str(e))
 
 
 @app.post("/api/youtube/inspect")
@@ -1965,13 +1999,64 @@ def _write_zip(files: list) -> str:
 
 
 def _require_this_app(request: Request) -> None:
-    """Endpoints that write to chosen paths: a web page open in a browser can reach localhost too, so only this app's
+    """Endpoints that access chosen paths: a web page open in a browser can reach localhost too, so only this app's
     own pages may call them, with JSON (a page can't send that to another origin unasked)."""
     origin = request.headers.get("origin")
     if origin and origin not in ALLOWED_ORIGINS:
         raise HTTPException(status_code=403, detail="Not allowed from this page")
     if "application/json" not in (request.headers.get("content-type") or ""):
         raise HTTPException(status_code=415, detail="JSON expected")
+
+
+@app.post("/api/song-library")
+async def scan_song_library(request: Request):
+    from services.song_library import list_charts
+
+    _require_this_app(request)
+    body = await request.json()
+    try:
+        charts = await asyncio.to_thread(list_charts, str(body.get("folder") or ""))
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"charts": charts}
+
+
+# Two launcher windows opening the same chart should resume one editing session.
+_library_import_lock = asyncio.Lock()
+
+
+@app.post("/api/song-library/open")
+async def open_library_chart(request: Request):
+    from contextlib import ExitStack
+    from services.song_library import chart_audio, library_chart_path
+
+    _require_this_app(request)
+    body = await request.json()
+    try:
+        path = library_chart_path(str(body.get("folder") or ""), str(body.get("chart") or ""))
+        async with _library_import_lock:
+            for session in sessions.values():
+                if session.get("library_chart") == str(path):
+                    return await resume_specific_session(session["id"])
+            mix, vocals = chart_audio(path)
+            with ExitStack() as stack:
+                def upload(source, name=None):
+                    if source is None:
+                        return None
+                    return UploadFile(file=stack.enter_context(source.open("rb")), filename=name or source.name)
+
+                # Normalization turns both tracks into WAVs. Two stems named song.*
+                # in different source folders still need distinct session filenames.
+                vocal_name = None
+                if mix and vocals and mix.stem.casefold() == vocals.stem.casefold():
+                    vocal_name = f"{vocals.stem} [Vocals]{vocals.suffix}"
+                result = await import_ultrastar(upload(path), upload(mix), upload(vocals, vocal_name), "")
+            session_id = result["session_id"]
+            sessions[session_id]["library_chart"] = str(path)
+            save_session(session_id)
+            return result
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/export-folder/{session_id}")
@@ -4065,7 +4150,7 @@ async def lyrics_search(session_id: str, artist: str = "", title: str = ""):
     if audio and os.path.exists(audio):
         try:
             from services.bpm_detection import get_audio_duration
-            duration = get_audio_duration(audio)
+            duration = await asyncio.to_thread(get_audio_duration, audio)
         except Exception:
             pass
     from services.lyrics_search import LyricsServiceBusy, search
@@ -4548,10 +4633,11 @@ def generate_ultrastar_files(session_id: str):
         )
         
         # Save files
-        timestamp = int(time.time())
-        txt_filename = f"song_{timestamp}.txt"
-        midi_filename = f"pitches_{timestamp}.mid"
-        summary_filename = f"summary_{timestamp}.txt"
+        # A queued song can finish while another session is being edited or generated.
+        artifact_id = f"{session_id}_{uuid.uuid4().hex[:8]}"
+        txt_filename = f"song_{artifact_id}.txt"
+        midi_filename = f"pitches_{artifact_id}.mid"
+        summary_filename = f"summary_{artifact_id}.txt"
         
         txt_path = os.path.join(DOWNLOADS_DIR, txt_filename)
         midi_path = os.path.join(DOWNLOADS_DIR, midi_filename)
@@ -4648,6 +4734,20 @@ def generate_ultrastar_files(session_id: str):
         import traceback
         traceback.print_exc()
         raise ServiceError("Generation failed", str(e))
+
+
+processing_queue = ProcessingQueue(sessions, save_session, extract_vocals, lyrics_search,
+                                   submit_lyrics, generate_ultrastar_files)
+
+
+@app.on_event("startup")
+async def resume_processing_queue():
+    processing_queue.start()
+
+
+@app.get("/api/processing-queue")
+async def get_processing_queue():
+    return {"items": processing_queue.items()}
 
 
 @app.post("/api/generate/start/{session_id}", status_code=202)
