@@ -12,7 +12,7 @@
 │  │ Project launcher                  │ ───────────────────────┐  │
 │  │ Step 1 Upload    Step 2 Lyrics    │                        │  │
 │  │ Step 3 Generate  Step 4 Editor    │                        ▼  │
-│  │ Step 5 Export                     │        ┌──── Python sidecar ────┐
+│  │ Song files autosave              │        ┌──── Python sidecar ────┐
 │  └───────────────────────────────────┘        │ FastAPI  (main.py)     │
 │                                               │ services/  AI pipeline │
 └───────────────────────────────────────────────│ sessions/  JSON state  │
@@ -71,7 +71,7 @@ On Windows the app data lives in `%APPDATA%\com.ultrastar.creator`.
 2. **Lyrics** (Step 2): WhisperX transcribes the vocals as a suggestion; the user corrects and hyphenates. Whisper
    word/char timestamps are stored in the session (`whisper_words`, `whisper_chars`).
 3. **Generate** (Step 3): BPM → pitch → alignment → `.txt` / MIDI / summary, stored in `session["result"]`.
-4. **Edit** (Step 4): the editor changes notes; segment tools re-run parts of the pipeline on a time range.
-5. **Export** (Step 5): ZIP with `.txt`, audio, images, MIDI.
+4. **Edit** (final step): the editor saves notes and metadata to the session. If a Songs folder is configured,
+   the sidecar writes a game-ready song folder and prepares the video in the background.
 
 Sessions are JSON files in `sessions/` and are loaded at backend start.

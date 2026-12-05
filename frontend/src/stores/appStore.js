@@ -8,7 +8,7 @@ import { parseHiddenTools } from '../lib/editorTools.js';
 // Key: audio URL string. Value: { peaks: Float32Array, duration: number, buffer: AudioBuffer }
 export const waveformPeaksCache = new Map();
 
-// Current step (0 = launcher, 1-5 = wizard; step 3 is now a modal, not a persisted step).
+// Current step (0 = launcher; generation is a modal).
 // Always start at 0 (home/launcher) on every app launch — the user chooses to resume.
 export const currentStep = writable(0);
 currentStep.subscribe(v => {
@@ -117,6 +117,9 @@ export const editorHelpOpen = writable(false);
 export const editorFindOpen = writable(false);
 // The top bar's layout menu, and the toolbar controls hidden with it (kept for the whole app)
 export const editorLayoutOpen = writable(false);
+export const appSettingsOpen = writable(false);
+export const songSettingsRevision = writable(0);
+export const songFilesOpen = writable(false);
 const HIDDEN_TOOLS_KEY = 'editor_hidden_tools';
 function readHiddenTools() {
   try {
@@ -137,7 +140,6 @@ export const steps = [
   { num: 1, label: 'Upload', icon: '📁' },
   { num: 2, label: 'Lyrics', icon: '📝' },
   { num: 4, display: 3, label: 'Editor', icon: '🎹' },
-  { num: 5, display: 4, label: 'Export', icon: '💾' },
 ];
 
 // Can navigate to a step?
@@ -148,7 +150,6 @@ export const canGoToStep = derived(
       if (step === 1) return true;
       if (step === 2) return $uploadData.hasVocals || $uploadData.hasOriginal;
       if (step === 4) return $generationResult !== null;
-      if (step === 5) return $generationResult !== null;
       return false;
     };
   }
@@ -160,6 +161,7 @@ export function resetSession() {
   localStorage.removeItem('sessionId');
   generationModalOpen.set(false);
   storageManagerOpen.set(false);
+  songFilesOpen.set(false);
   currentStep.set(0);
   sessionId.set(null);
   uploadData.set({ filename: null, hasVocals: false, vocalsFilename: null, hasOriginal: false, vocalUrl: null });

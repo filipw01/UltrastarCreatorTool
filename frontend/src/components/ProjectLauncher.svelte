@@ -1,7 +1,7 @@
 <script>
   import YouTubeSearch from './YouTubeSearch.svelte';
   import { onDestroy, onMount } from 'svelte';
-  import { currentStep, sessionId, uploadData, lyricsData, generationResult, resetSession } from '../stores/appStore.js';
+  import { appSettingsOpen, currentStep, sessionId, uploadData, lyricsData, generationResult, resetSession } from '../stores/appStore.js';
   import { checkHealth, listSessions, deleteSession, importUltrastar, resumeSession, getAudioUrl, inspectYouTube, streamYouTubeImport } from '../services/api.js';
   import { showConfirm } from '../stores/dialogStore.js';
   import StorageManager from './StorageManager.svelte';
@@ -106,6 +106,7 @@
         artist: data.artist || '',
         title: data.title || '',
         language: data.language || 'en',
+        language2: data.language2 || '',
         syllableCount: data.syllable_count || 0,
         lineCount: data.line_count || 0,
         preview: [],
@@ -345,6 +346,7 @@
     <button class="launcher-home" on:click={toggleImportPanel} disabled={importing || importDownloading} title="Back to Home">🏠</button>
   {/if}
   <button class="launcher-gear" on:click={() => showStorage = !showStorage} title="Storage Manager">⚙️</button>
+  <button class="launcher-settings" on:click={() => appSettingsOpen.set(true)}>Settings</button>
   {#if showStorage}<StorageManager on:close={() => showStorage = false} />{/if}
   <div class="hero">
     <h1>🎤 UltrastarCreatorTool</h1>
@@ -514,6 +516,10 @@
 </div>
 
 <style>
+  .launcher-settings {
+    position: absolute; top: .75rem; right: 2.8rem; color: #b6c4d6; background: #161b22;
+    border: 1px solid #30363d; border-radius: 6px; padding: .35rem .6rem; cursor: pointer;
+  }
   .launcher {
     max-width: 700px;
     margin: 0 auto;

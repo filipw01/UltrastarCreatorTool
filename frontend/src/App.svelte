@@ -1,6 +1,6 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
-  import { currentStep, sessionId, uploadData, lyricsData, generationResult, generationModalOpen, resetSession } from './stores/appStore.js';
+  import { appSettingsOpen, currentStep, sessionId, uploadData, lyricsData, generationResult, generationModalOpen, resetSession } from './stores/appStore.js';
   import { checkHealth, resumeSession, getAudioUrl, submitLyrics, checkSetupStatus } from './services/api.js';
   import StepNavigation from './components/StepNavigation.svelte';
   import ProjectLauncher from './components/ProjectLauncher.svelte';
@@ -10,12 +10,13 @@
   import Step2Lyrics from './components/Step2Lyrics.svelte';
   import Step3Generate from './components/Step3Generate.svelte';
   import Step4Editor from './components/Step4Editor.svelte';
-  import Step5Export from './components/Step5Export.svelte';
+  import AppSettings from './components/AppSettings.svelte';
   import DialogModal from './components/DialogModal.svelte';
   import SetupScreen from './components/SetupScreen.svelte';
   import { showConfirm } from './stores/dialogStore.js';
 
   let backendStatus = 'checking';
+  let chartEditor;
   let healthPollInterval = null;
 
   // Setup state: null = not checked yet, object = status result, true = done/skipped by user
@@ -108,6 +109,7 @@
   }
 
   async function goHome() {
+    if (!(await flushEditor())) return;
     // Save Step2 lyrics before session is cleared
     if ($currentStep === 2 && $sessionId && $lyricsData.text?.trim()) {
       submitLyrics($sessionId, $lyricsData.text, $lyricsData.artist, $lyricsData.title, $lyricsData.language).catch(() => {});
@@ -115,9 +117,14 @@
     resetSession();
     currentStep.set(0);
   }
+
+  async function flushEditor() {
+    return !chartEditor || await chartEditor.flushEdits();
+  }
 </script>
 
 <DialogModal />
+{#if $appSettingsOpen}<AppSettings on:close={() => appSettingsOpen.set(false)} />{/if}
 
 {#if showStartupOverlay}
   <div class="startup-overlay">
@@ -159,7 +166,7 @@
   {#if $currentStep === 0}
     <ProjectLauncher />
   {:else}
-    <StepNavigation {backendStatus} {goHome} />
+    <StepNavigation {backendStatus} {goHome} {flushEditor} />
 
     <main>
       {#if $currentStep === 1}
@@ -167,9 +174,7 @@
       {:else if $currentStep === 2}
         <Step2Lyrics />
       {:else if $currentStep === 4}
-        <Step4Editor />
-      {:else if $currentStep === 5}
-        <Step5Export />
+        <Step4Editor bind:this={chartEditor} />
       {/if}
 
       {#if $generationModalOpen}

@@ -5,7 +5,7 @@
   import SelectionPanel from './SelectionPanel.svelte';
   import EditorHelpModal from './EditorHelpModal.svelte';
   import FixSpacesModal from './FixSpacesModal.svelte';
-  import { sessionId, generationResult, editorState, errorMessage, lyricsData, currentStep, uploadData, recordingActive, storageManagerOpen, editorHelpOpen, editorFindOpen, editorLayoutOpen, hiddenEditorTools } from '../stores/appStore.js';
+  import { sessionId, generationResult, editorState, errorMessage, lyricsData, currentStep, uploadData, recordingActive, storageManagerOpen, editorHelpOpen, editorFindOpen, editorLayoutOpen, hiddenEditorTools, songFilesOpen, appSettingsOpen } from '../stores/appStore.js';
   import { waveformPeaksCache } from '../stores/appStore.js';
   import { getEditorData, getAudioUrl, saveEditorState, generateCleanedAudio, suggestVibrato, getLiveWordsWindow, updateMetadata } from '../services/api.js';
   import { SUPPORTED_LANGUAGES, languageHeader, parseLanguageHeader } from '../lib/languages';
@@ -18,6 +18,7 @@
   import { medianPitch, groupPitchFrames, mergePlaceholderNotes, trimPlaceholdersAgainstNotes, buildPitchSplitGroups, splitPlaceholderNotesByPitchRuns } from '../lib/pitchUtils.js';
   import { createAutoBackup, getStoredIntervalMin, getStoredAutoEnabled } from '../lib/autoBackup.js';
   import BackupModal from './BackupModal.svelte';
+  import SongFiles from './SongFiles.svelte';
 
   // In packaged Tauri there is no Vite proxy — call the backend directly.
   const API_BASE = (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window)
@@ -49,6 +50,9 @@
 
   // Save state
   let isSaving = false;
+  let saveInFlight = null;
+  let saveTimer;
+  let editRevision = 0;
   let lastSaveTime = null;
   let editCount = 0;
   let hasUnsavedChanges = false;
@@ -1478,7 +1482,7 @@
   // Auto-regenerate cleaned audio after cleanup changes
   let cleanedAudioDirty = false;    // true when segments or vocal changed since last generation
   let isRegeneratingCleaned = false; // blocking modal while regenerating
-  $: uiBusy = isSaving || isRegeneratingCleaned || segRecUploading || editedAudioLoading || waveformLoading;
+  $: uiBusy = isRegeneratingCleaned || segRecUploading || editedAudioLoading || waveformLoading;
 
   // Vocal trace (simulated mic from vocal audio file)
   let vocalTraceEnabled = false;
@@ -1839,7 +1843,7 @@
         showToast(`Line break only for ${singerName(activeSinger)}: ${singerName(duet.other(activeSinger))} is singing a note there.`, 4000);
       }
     }
-    hasUnsavedChanges = true;
+    scheduleEditorSave();
     editorState.update(s => ({ ...s, hasChanges: true }));
     autoBackupInstance?.markChanged();
   }
@@ -1933,9 +1937,30 @@
     console.log(`[Redo] Restored (${undoStack.length} undo, ${redoStack.length} left)`);
   }
 
-  // Save current editor state to backend
-  async function handleSave() {
-    if (!$sessionId || isSaving) return;
+  function scheduleEditorSave() {
+    hasUnsavedChanges = true;
+    editRevision += 1;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(handleSave, 800);
+  }
+
+  function handleSave() {
+    if (saveInFlight) return saveInFlight;
+    clearTimeout(saveTimer);
+    saveInFlight = saveEditorChanges().finally(() => { saveInFlight = null; });
+    return saveInFlight;
+  }
+
+  export async function flushEdits() {
+    if (saveInFlight) await saveInFlight;
+    if (hasUnsavedChanges) await handleSave();
+    return !hasUnsavedChanges;
+  }
+
+  async function saveEditorChanges() {
+    const id = sessionIdSnapshot || $sessionId;
+    if (!id) return;
+    const savedRevision = editRevision;
     isSaving = true;
     const cleanTargets = serializeCleanupSegmentsForCleaning();
     // Show spinner immediately if we know regeneration will follow
@@ -1981,7 +2006,7 @@
         console.log('[MetronomeTool] No metronome anchor set — not saving METRONOME* headers');
       }
       const result = await saveEditorState(
-        $sessionId,
+        id,
         noteData,
         bpm,
         gapMs,
@@ -1990,8 +2015,10 @@
       );
       editCount = result.edit_count || editCount + 1;
       lastSaveTime = new Date();
-      hasUnsavedChanges = false;
-      editorState.update(s => ({ ...s, hasChanges: false }));
+      if (editRevision === savedRevision) {
+        hasUnsavedChanges = false;
+        editorState.update(s => ({ ...s, hasChanges: false }));
+      }
       console.log(`[Step4] Saved: ${result.note_count} notes, save #${editCount}`);
 
       // Auto-regenerate cleaned audio only for non-recorded cleanup segments.
@@ -1999,7 +2026,7 @@
         cleanedAudioDirty = false;
         isRegeneratingCleaned = true;
         try {
-          await generateCleanedAudio($sessionId, cleanTargets);
+          await generateCleanedAudio(id, cleanTargets);
           cleanedAudioAvailable = true;
           cleanedAudioCacheBust = `?v=${Date.now()}`;
           console.log('[Step4] Cleaned audio regenerated');
@@ -2063,7 +2090,7 @@
 
   // Keyboard shortcut: Ctrl/Cmd+S to force save
   function handleKeydownSave(e) {
-    if (showTextEditor) return; // skip when text editor is open
+    if ($songFilesOpen || $appSettingsOpen || showTextEditor) return;
     if (showNotesModal) return; // skip when notes modal is open
     if ((e.metaKey || e.ctrlKey) && e.key === 's') {
       e.preventDefault();
@@ -4171,7 +4198,7 @@
         note.endBeat = note.startBeat + origDiff;
       }
       editorState.update(s => ({ ...s, hasChanges: true }));
-      hasUnsavedChanges = true;
+      scheduleEditorSave();
       notes = [...notes];
       draw();
       return;
@@ -4196,7 +4223,7 @@
       right.duration = Math.max(minDur, (dragStart.sharedRightEnd ?? (right.startBeat + right.duration)) - newBoundary);
 
       editorState.update(s => ({ ...s, hasChanges: true }));
-      hasUnsavedChanges = true;
+      scheduleEditorSave();
       notes = [...notes];
       updatePitchRange();
       draw();
@@ -4265,7 +4292,7 @@
     }
 
     editorState.update(s => ({ ...s, hasChanges: true }));
-    hasUnsavedChanges = true;
+    scheduleEditorSave();
     notes = [...notes]; // trigger reactivity
     updatePitchRange();
     draw();
@@ -4661,7 +4688,7 @@
     }
 
     editorState.update(s => ({ ...s, hasChanges: true }));
-    hasUnsavedChanges = true;
+    scheduleEditorSave();
     console.log(`[Clipboard] Pasted ${newNotes.length} notes at beat ${targetBeat}`);
     draw();
   }
@@ -6800,6 +6827,7 @@
   let lastSpaceDown = -Infinity;   // timeStamp of the last Space press (handleKeydown)
 
   function handleKeydown(e) {
+    if ($songFilesOpen || $appSettingsOpen) return;
     // Skip all shortcuts when text editor modal is open
     if (showTextEditor) return;
     if (showNotesModal) return;
@@ -7361,7 +7389,7 @@
           selectedNotes = new Set();
           selectedNote = null;
           editorState.update(s => ({ ...s, hasChanges: true }));
-          hasUnsavedChanges = true;
+          scheduleEditorSave();
           draw();
         } else {
           deleteNote(selectedNote);
@@ -9862,6 +9890,7 @@
 
   onDestroy(() => {
     editorFindOpen.set(false);
+    clearTimeout(saveTimer);
     console.log(`%c[Step4] onDestroy — hasUnsavedChanges=${hasUnsavedChanges} metronomeAnchor=${metronomeManualDownbeatAnchorBeat} sig=${metronomeSigNumerator}/${metronomeSigDenominator} speed=${metronomeSpeedFactor}`, 'color:#ffd700;font-weight:bold');
     if (hasUnsavedChanges) {
       console.log('[Step4] onDestroy — triggering save');
@@ -10100,18 +10129,11 @@
 
     
     <div class="save-controls">
-      <!-- <button class="tool-btn save-btn" on:click={handleSave} disabled={isSaving} title="Save">
-        {isSaving ? '⏳' : '💾'} Save
-      </button>
-      <button class="tool-btn" on:click={handleReload} title="Reload from last save">
-        🔄 Reload
-      </button> -->
-      
-      <!-- {#if hasUnsavedChanges}
-        <span class="unsaved-indicator">● unsaved</span>
-      {:else if lastSaveTime}
-        <span class="saved-indicator">✓ saved {lastSaveTime.toLocaleTimeString()}</span>
-      {/if} -->
+      {#if $sessionId}
+        {#key $sessionId}
+          <SongFiles id={$sessionId} />
+        {/key}
+      {/if}
     </div>
 
     <!-- <div class="info">

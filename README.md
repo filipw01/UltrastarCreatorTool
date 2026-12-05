@@ -49,6 +49,7 @@ install this one.
 - Choose your UltraStar songs folder on the home screen and search for a chart to open in the editor.
 - Add several audio files to the processing queue. Keep the app open while it separates vocals, looks up lyrics and generates charts. Review each song from the queue.
 - Search YouTube by artist or title when creating a song or importing a chart. Select a result to use its audio.
+- Choose a Songs folder and video quality in Settings. The editor saves game-ready song files automatically, including video by default.
 
 These features are available when running this fork from source.
 

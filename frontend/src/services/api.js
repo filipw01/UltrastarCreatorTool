@@ -87,6 +87,22 @@ export function listLibraryCharts(folder) {
   return request('POST', '/song-library', { folder }, false, true);
 }
 
+export function getSongSettings() {
+  return request('GET', '/song-settings', null, false, true);
+}
+
+export function saveSongSettings(settings) {
+  return request('POST', '/song-settings', settings);
+}
+
+export function getSongOutput(id) {
+  return request('GET', `/song-output/${id}`, null, false, true);
+}
+
+export function syncSongOutput(id, options = {}) {
+  return request('POST', `/song-output/${id}`, options, false, true);
+}
+
 export function openLibraryChart(folder, chart) {
   return request('POST', '/song-library/open', { folder, chart });
 }

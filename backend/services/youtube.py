@@ -23,8 +23,15 @@ HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
 INSPECT_TIMEOUT_SEC = 120
 DOWNLOAD_TIMEOUT_SEC = 1800
 _install_lock = threading.Lock()
-# For the game: H.264 and AAC play everywhere, up to 1080p. YouTube's best is often AV1 or VP9, riskier on old computers.
-VIDEO_FORMAT = "bv*[vcodec^=avc1][height<=1080]+ba[ext=m4a]/b[vcodec^=avc1][height<=1080]/bv*[height<=1080]+ba/b[height<=1080]/b"
+VIDEO_HEIGHTS = (360, 480, 720, 1080)
+
+
+def video_format(max_height: int) -> str:
+    """Prefer H.264 and AAC. Every fallback respects the user's height limit."""
+    if max_height not in VIDEO_HEIGHTS:
+        raise ValueError("Choose 360p, 480p, 720p or 1080p.")
+    cap = f"[height<={max_height}]"
+    return f"bv*[vcodec^=avc1]{cap}+ba[ext=m4a]/b[vcodec^=avc1]{cap}/bv*{cap}+ba/b{cap}"
 
 
 class YouTubeError(Exception):
@@ -393,10 +400,10 @@ class YouTube:
 
     def download_video(self, vid: str, folder: str,
                        on_progress: Optional[Callable[[int, Optional[int]], None]] = None,
-                       cancelled: Optional[threading.Event] = None) -> str:
+                       cancelled: Optional[threading.Event] = None, *, max_height: int = 1080) -> str:
         """Download the video with sound for the game into `folder` (as youtube_video.mp4); returns its path. Picture
         and sound are two streams, so the progress runs twice (see `two_streams_percent`). Cancel as download_audio."""
-        return self._download(vid, folder, "youtube_video", ["-f", VIDEO_FORMAT, "--merge-output-format", "mp4"],
+        return self._download(vid, folder, "youtube_video", ["-f", video_format(max_height), "--merge-output-format", "mp4"],
                               on_progress, cancelled)
 
     def _download(self, vid: str, folder: str, stem: str, options: List[str],

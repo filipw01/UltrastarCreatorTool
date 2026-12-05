@@ -62,22 +62,16 @@ What the app can do, in full. The short version is in the [README](../../README.
 
 ## Project Management
 - **Project launcher** — create, open, rename, and delete song projects
-- **Song library** — choose your UltraStar songs folder on Home, then search its subfolders by artist, title or filename. Opening a chart copies its mix, vocals, instrumental, artwork and video into an editing session when those files are present. Select it again to resume your edits. If a session audio copy is missing, the app recovers it from the songs folder when available. Export includes the chart’s local media by default.
+- **Song library** — choose your UltraStar songs folder on Home, then search its subfolders by artist, title or filename. Opening a chart copies its mix, vocals, instrumental, artwork and video into an editing session when those files are present. Select it again to resume your edits. If a session audio copy is missing, the app recovers it from the songs folder when available. Autosaved song folders include the chart’s local media.
 - **Session persistence** — projects survive server restarts
 - **Import** — existing charts with their duets, video link and notes kept; USDB's pitches are converted automatically
 - **YouTube import** — search for a recording or paste its link to get audio, artist, title and language from the video
 
-## Export
-- **Song Assets** — attach a cover image (480×480), background image (1920×1080), and video filename to the song; both images go through an interactive **crop tool** (pan + zoom) before upload
-- **Asset headers** — `#COVER`, `#BACKGROUND`, `#VIDEO`, `#VIDEOGAP` are written into the Ultrastar `.txt` automatically whenever an asset is saved
-- **Export to folder** — choose a location; the app writes `Artist - Title/` with the `.txt`, audio, images and the extras you ticked, ready for a game
-- **Audio format** — MP3 (plays in every game) or OGG (Ogg Vorbis, recommended by UltraStar Play and Melody Mania) for the full mix, vocals and instrumental; the `.txt`'s `#MP3`, `#VOCALS` and `#INSTRUMENTAL` name the chosen files. The choice is remembered; the USDB `.txt` always says `.mp3`
-- **USDB `.txt`** — for uploading to [USDB](https://usdb.animux.de): Windows line endings, `#VIDEO:v=<YouTube id>`, pitches relative to C4
-- **Video** — download the song's YouTube video (up to 1080p), on its own or in the song folder
-- **ZIP** — the same files as the folder, in one file to pass on
-- **Ultrastar .txt** — the format's conventions, for the game
-- **MIDI export** — pitch data as MIDI file
-- **Processing summary** — detailed report of the AI pipeline
+## Song files
+- **Autosave** — choose a Songs folder in Settings. Opening the editor creates a game-ready folder for the song and subsequent edits update its `.txt`. The output stays in its assigned folder.
+- **Audio and artwork** — the mix, available stems, cover and background are saved alongside the chart with matching file references. Choose MP3 or Ogg Vorbis in Settings.
+- **Music video** — a local or linked video is included by default. When neither is available, the app looks up a matching YouTube video and adds it in the background. Set a link, adjust its offset, or turn off video in **Song files**.
+- **Video quality** — choose a maximum resolution of 360p, 480p, 720p or 1080p in Settings. The default is 720p.
 
 ## Languages
 

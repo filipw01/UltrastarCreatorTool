@@ -67,13 +67,9 @@ syllables end in one, mostly the lyrics' own ("three-" + "wheeler "). The format
 of the app added a `-` to mid-word syllables: `strip_added_hyphens` removes them on import and download, recognised
 by a chart where mid-word syllables without one are at most half as many as those with one (38 of USDB's 28,868 charts).
 
-**Where it goes.** `_export_files` lists a song's files for all exports. **Export to folder** writes `Artist - Title/` in a location
-picked each time with Tauri's dialog plugin (starting at the last one), through the backend on the same computer (`services/song_export.py`): beside the
-target first, then renamed, so a failed export leaves what was there; an existing folder is replaced only after asking. The ZIP
-and single files open the save dialog; in a browser (dev) they download and the folder goes to Downloads. These endpoints write to any chosen
-path, so the backend listens on 127.0.0.1 only and accepts them only as JSON from the app's own origins
-(`_require_this_app`). Names come from `safe_filename`, the same in the files and the headers; `[VOC]` and `[INSTR]` as
-the format suggests.
+**Where it goes.** Set the Songs folder in Settings. The editor publishes an `Artist - Title/` subfolder for each
+song. The sidecar writes the chart atomically and updates its media references to the files in that folder.
+Video preparation runs independently of chart saves. An existing unrelated folder with the same name is left intact.
 
 **The USDB `.txt`** (`format_for_usdb`) differs only where USDB's tools need it. `#VIDEO` can't serve both: a game needs
 the video's file name there, while USDB Syncer and Tune Studio find the video by the tag `v=<YouTube id>` and ignore a

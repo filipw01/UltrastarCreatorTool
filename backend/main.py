@@ -1411,6 +1411,7 @@ async def resume_specific_session(session_id: str):
         "artist": session.get("artist", "Unknown Artist"),
         "title": session.get("title", "Unknown Song"),
         "language": session.get("language", "en"),
+        "language2": session.get("language2"),
         "genre": session.get("genre", ""),
         "year": session.get("year", ""),
         "edition": session.get("edition", ""),
@@ -2017,6 +2018,66 @@ def _require_this_app(request: Request) -> None:
         raise HTTPException(status_code=415, detail="JSON expected")
 
 
+from services.song_autosave import SongAutosave, read_settings as read_song_settings, write_settings as write_song_settings
+
+
+def _song_settings_path():
+    return os.path.join(_DATA_DIR, "song-output.json")
+
+
+song_autosave = SongAutosave(lambda: read_song_settings(_song_settings_path()), save_session,
+                            _song_base, _youtube, _ffmpeg_path)
+
+
+@app.get("/api/song-settings")
+async def get_song_settings():
+    return read_song_settings(_song_settings_path())
+
+
+@app.post("/api/song-settings")
+async def set_song_settings(request: Request):
+    _require_this_app(request)
+    body = await request.json()
+    try:
+        return write_song_settings(_song_settings_path(), body)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/song-output/{session_id}")
+async def get_song_output(session_id: str):
+    session = sessions.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return song_autosave.status(session)
+
+
+@app.post("/api/song-output/{session_id}")
+async def sync_song_output(session_id: str, request: Request):
+    _require_this_app(request)
+    session = sessions.get(session_id)
+    if not session or not session.get("result"):
+        raise HTTPException(status_code=404, detail="Song chart not found")
+    body = await request.json()
+    if "include_video" in body:
+        from services.youtube import video_id
+        url = str(body.get("video_url") or "").strip()
+        if url and not video_id(url):
+            raise HTTPException(status_code=400, detail="Enter a YouTube video link.")
+        try:
+            gap = float(body.get("video_gap") or 0)
+            if not math.isfinite(gap):
+                raise ValueError()
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="Enter a valid video gap.")
+        session["song_video_excluded"] = not body["include_video"]
+        session["song_video_url"] = url
+        session["video_gap"] = gap
+        save_session(session_id)
+    song_autosave.schedule(session, retry_video=bool(body.get("retry_video")))
+    return song_autosave.status(session)
+
+
 @app.post("/api/song-library")
 async def scan_song_library(request: Request):
     from services.song_library import list_charts
@@ -2067,6 +2128,8 @@ async def open_library_chart(request: Request):
         path = library_chart_path(str(body.get("folder") or ""), str(body.get("chart") or ""))
         async with _library_import_lock:
             for session in sessions.values():
+                if (session.get("song_output") or {}).get("path") == str(path):
+                    return await resume_specific_session(session["id"])
                 if session.get("library_chart") == str(path):
                     await _load_library_media(session, path)
                     return await resume_specific_session(session["id"])
@@ -5247,8 +5310,7 @@ async def save_editor_state(session_id: str, request: Request):
     # Also write the file to downloads
     old_txt = result.get("txt_file")
     old_corrected = result.get("corrected_txt_file")
-    timestamp = int(time.time())
-    txt_filename = f"song_{timestamp}.txt"
+    txt_filename = f"song_{session_id}_{uuid.uuid4().hex[:8]}.txt"
     txt_path = os.path.join(DOWNLOADS_DIR, txt_filename)
     with open(txt_path, "w", encoding="utf-8", newline="\r\n") as f:
         f.write(ultrastar_content)
@@ -5268,6 +5330,7 @@ async def save_editor_state(session_id: str, request: Request):
 
     note_count = sum(1 for n in editor_notes if n.get("type") != "break")
     log_step("SAVE-EDITOR", f"Session {session_id}: {note_count} notes, BPM={editor_bpm:.1f}, GAP={editor_gap}ms, {len(extra_headers)} extra headers (save #{result['edit_count']})")
+    song_autosave.schedule(session)
 
     return {
         "status": "ok",
@@ -5369,6 +5432,7 @@ async def backup_restore(session_id: str, ts: int):
 
     save_session(session_id)
     log_step("BACKUP", f"Session {session_id}: restored backup_{ts}.txt → BPM={restored_bpm} GAP={restored_gap}")
+    song_autosave.schedule(session)
 
     return {
         "status": "ok",
@@ -5906,6 +5970,7 @@ async def update_metadata(session_id: str, artist: str = Form(...), title: str =
     _update_txt_asset_headers(session)
 
     log_step("METADATA", f"Session {session_id}: artist='{artist}', title='{title}', language='{language}'")
+    song_autosave.schedule(session)
     return {"status": "ok", "artist": artist, "title": title, "language": language, "language2": session.get("language2"),
             "filename": os.path.basename(session.get("original_audio") or session.get("vocal_audio") or "")}
 
@@ -6144,6 +6209,7 @@ async def upload_cover(session_id: str, image: UploadFile = File(...)):
     save_session(session_id)
     _update_txt_asset_headers(session)
     log_step("ASSETS", f"Cover saved for session {session_id} ({len(data)} bytes)")
+    song_autosave.schedule(session)
     return {"status": "ok"}
 
 
@@ -6171,6 +6237,7 @@ async def delete_cover(session_id: str):
     session.pop("cover_file", None)
     save_session(session_id)
     _update_txt_asset_headers(session)
+    song_autosave.schedule(session)
     return {"status": "ok"}
 
 
@@ -6192,6 +6259,7 @@ async def upload_bgimage(session_id: str, image: UploadFile = File(...)):
     save_session(session_id)
     _update_txt_asset_headers(session)
     log_step("ASSETS", f"Background image saved for session {session_id} ({len(data)} bytes)")
+    song_autosave.schedule(session)
     return {"status": "ok"}
 
 
@@ -6219,6 +6287,7 @@ async def delete_bgimage(session_id: str):
     session.pop("bgimage_file", None)
     save_session(session_id)
     _update_txt_asset_headers(session)
+    song_autosave.schedule(session)
     return {"status": "ok"}
 
 

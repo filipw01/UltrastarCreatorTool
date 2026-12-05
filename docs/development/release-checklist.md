@@ -32,9 +32,9 @@ Legend: ⏳ not tested · ✅ pass · ❌ fail
 **Demucs on Intel Mac**
 - [ ] ⏳ Vocal separation runs without crash — Intel (needs fresh build from main)
 
-**Downloads (Export page)**
-- [ ] ⏳ .txt / audio / .zip save to disk (not open in browser tab) — ARM
-- [ ] ⏳ .txt / audio / .zip save to disk (not open in browser tab) — Intel
+**Song files**
+- [ ] Choose a Songs folder and verify that editor changes update the chart file
+- [ ] Verify the saved video's resolution and the per-song video opt-out
 
 ---
 
@@ -46,7 +46,7 @@ Legend: ⏳ not tested · ✅ pass · ❌ fail
 - [ ] ⏳ Generate Ultrastar files
 - [ ] ⏳ Piano roll editor opens with notes
 - [ ] ⏳ Audio plays in sync with notes
-- [ ] ⏳ Export .zip downloads correctly
+- [ ] Verify the autosaved folder opens in the game
 - [ ] ⏳ Resume last session works
 
 ## Releasing with automatic updates
