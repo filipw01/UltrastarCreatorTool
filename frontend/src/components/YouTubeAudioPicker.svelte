@@ -7,10 +7,10 @@
   export let link = '';
   const dispatch = createEventDispatcher();
 
-  function choose(url) {
+  function choose({ url, song }) {
     if (disabled || !url.trim()) return;
     link = url.trim();
-    dispatch('select', link);
+    dispatch('select', { url: link, song });
   }
 </script>
 
@@ -19,9 +19,9 @@
   <div class="youtube-row">
     <input type="url" bind:value={link} placeholder="https://www.youtube.com/watch?v=…"
            aria-label="YouTube link" {disabled} on:keydown={(e) => {
-             if (e.key === 'Enter') choose(link);
+             if (e.key === 'Enter') choose({ url: link });
            }} />
-    <button type="button" disabled={disabled || !link.trim()} on:click={() => choose(link)}>{action}</button>
+    <button type="button" disabled={disabled || !link.trim()} on:click={() => choose({ url: link })}>{action}</button>
   </div>
   <YouTubeSearch {disabled} {action} on:select={(e) => choose(e.detail)} />
   <small>Audio only. Only download songs you have the right to use.</small>

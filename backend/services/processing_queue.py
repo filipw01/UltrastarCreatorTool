@@ -7,7 +7,7 @@ from services.hyphenation import hyphenate_lyrics
 from services.lyrics_sources import merge
 
 
-ACTIVE = {'waiting', 'separating', 'lyrics', 'generating'}
+ACTIVE = {'waiting', 'downloading', 'separating', 'lyrics', 'generating'}
 
 
 def queue_active(session):
@@ -15,13 +15,14 @@ def queue_active(session):
 
 
 class ProcessingQueue:
-    def __init__(self, sessions, save, separate, find_lyrics, submit, generate):
+    def __init__(self, sessions, save, separate, find_lyrics, submit, generate, download=None):
         self.sessions = sessions
         self.save = save
         self.separate = separate
         self.find_lyrics = find_lyrics
         self.submit = submit
         self.generate = generate
+        self.download = download
         self.worker = None
 
     def enqueue(self, session, filename, language):
@@ -60,6 +61,10 @@ class ProcessingQueue:
 
     async def _process(self, session):
         sid = session['id']
+        if session.get('youtube_download_id') and not session.get('original_audio'):
+            self._set_state(session, 'downloading')
+            await self.download(session)
+            self.save(sid)
         if not session.get('vocal_audio'):
             self._set_state(session, 'separating')
             await self.separate(sid)

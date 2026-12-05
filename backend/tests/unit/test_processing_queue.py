@@ -125,18 +125,15 @@ def test_manually_generated_chart_is_ready_for_review_after_queue_failure(tmp_pa
     assert json.loads(asyncio.run(main.resume_specific_session('song')).body)['has_result']
 
 
-def test_confirming_a_youtube_download_enqueues_it_once_with_the_corrected_details(tmp_path, monkeypatch):
+def test_confirming_youtube_persists_a_job_before_downloading(tmp_path, monkeypatch):
     import main
     from starlette.requests import Request
 
-    audio = tmp_path / 'download.wav'
-    audio.touch()
-    session = {'id': 'youtube-song', 'status': 'uploaded', 'original_audio': str(audio),
-               'youtube_url': 'https://www.youtube.com/watch?v=abcdefghijk', 'song_confirmed': False}
-    monkeypatch.setattr(main, 'sessions', {session['id']: session})
+    sessions = {}
+    monkeypatch.setattr(main, 'sessions', sessions)
     monkeypatch.setattr(main, 'SESSIONS_DIR', str(tmp_path))
-    monkeypatch.setattr(main, '_resync_youtube_subtitles', Mock())
-    queue = ProcessingQueue(main.sessions, main.save_session, None, None, None, None)
+    download = AsyncMock()
+    queue = ProcessingQueue(sessions, main.save_session, None, None, None, None, download)
     monkeypatch.setattr(queue, 'start', Mock())
     monkeypatch.setattr(main, 'processing_queue', queue)
 
@@ -144,20 +141,74 @@ def test_confirming_a_youtube_download_enqueues_it_once_with_the_corrected_detai
         return Request({'type': 'http', 'headers': [(b'origin', origin)]})
 
     async def confirm():
+        url = 'https://youtu.be/abcdefghijk'
         with pytest.raises(HTTPException) as error:
-            await main.queue_downloaded_song(session['id'], request(b'https://other.invalid'), 'Other', 'Song', 'en')
+            await main.queue_youtube_song(request(b'https://other.invalid'), url, 'Singer', 'Song', 'en')
         assert error.value.status_code == 403
         assert queue.items() == []
 
         app = request(b'tauri://localhost')
-        response = await main.queue_downloaded_song(session['id'], app, 'Singer', 'Corrected', 'en', 'de')
-        assert response['filename'] == 'Singer - Corrected.wav'
-        await main.queue_downloaded_song(session['id'], app, 'Other', 'Retry', 'fr')
+        with pytest.raises(HTTPException) as error:
+            await main.queue_youtube_song(app, 'https://example.com/song', 'Singer', 'Song', 'en')
+        assert error.value.status_code == 400
+        return await main.queue_youtube_song(app, url, 'Singer', 'Corrected', 'en', 'de')
 
-    asyncio.run(confirm())
+    sid = asyncio.run(confirm())['session_id']
     queue.start.assert_called_once()
+    download.assert_not_awaited()
     row, = queue.items()
-    assert (row['id'], row['state'], row['artist'], row['title']) == ('youtube-song', 'waiting', 'Singer', 'Corrected')
-    assert session['song_confirmed'] and session['language'] == 'en' and session['language2'] == 'de'
-    assert session['youtube_url'].endswith('abcdefghijk')
-    assert Path(session['original_audio']).is_file()
+    assert (row['id'], row['state'], row['artist'], row['title']) == (sid, 'waiting', 'Singer', 'Corrected')
+    persisted = json.loads((tmp_path / (sid + '.json')).read_text())
+    assert persisted['song_confirmed'] and persisted['language'] == 'en' and persisted['language2'] == 'de'
+    assert persisted['youtube_url'] == 'https://www.youtube.com/watch?v=abcdefghijk'
+    assert persisted['original_audio'] is None
+
+
+def test_restarted_youtube_queue_downloads_before_separating_and_reuses_saved_audio():
+    sessions = {
+        'pending': {'id': 'pending', 'youtube_download_id': 'abcdefghijk',
+                    'processing_queue': {'state': 'downloading', 'added': 1}, 'lyrics': 'hello'},
+        'downloaded': {'id': 'downloaded', 'youtube_download_id': 'abcdefghijk', 'original_audio': 'other.wav',
+                       'processing_queue': {'state': 'separating', 'added': 2}, 'lyrics': 'hello'},
+    }
+    events = []
+
+    async def download(session):
+        assert session['processing_queue']['state'] == 'downloading'
+        events.append(('download', session['id']))
+        session['original_audio'] = 'download.wav'
+
+    async def separate(sid):
+        events.append(('separate', sid, sessions[sid]['original_audio']))
+
+    queue = ProcessingQueue(sessions, Mock(), separate, None, None, Mock(), download)
+
+    async def restart():
+        queue.start()
+        await queue.worker
+
+    asyncio.run(restart())
+    assert events == [('download', 'pending'), ('separate', 'pending', 'download.wav'),
+                      ('separate', 'downloaded', 'other.wav')]
+    assert [item['state'] for item in queue.items()] == ['ready', 'ready']
+
+
+def test_queued_download_names_the_audio_after_the_confirmed_song(tmp_path, monkeypatch):
+    import main
+
+    def download(vid, folder):
+        assert vid == 'abcdefghijk'
+        path = Path(folder, 'youtube_audio.wav')
+        path.write_bytes(b'audio')
+        return str(path)
+
+    monkeypatch.setattr(main, 'UPLOAD_DIR', str(tmp_path))
+    monkeypatch.setattr(main, '_youtube', lambda: Mock(download_audio=download))
+    monkeypatch.setattr(main, '_normalize_audio_to_wav', lambda path, name: (path, name))
+    session = {'id': 'job', 'artist': 'Singer', 'title': 'Corrected', 'language': 'en',
+               'youtube_download_id': 'abcdefghijk'}
+
+    asyncio.run(main._download_queued_song(session))
+    assert session['filename'] == 'Singer - Corrected.wav'
+    assert Path(session['original_audio']).read_bytes() == b'audio'
+    assert (session['artist'], session['title'], session['language']) == ('Singer', 'Corrected', 'en')

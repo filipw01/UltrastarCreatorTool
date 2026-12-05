@@ -1,15 +1,14 @@
 <script>
-  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+  import { createEventDispatcher, onMount } from 'svelte';
   import { SUPPORTED_LANGUAGES } from '../lib/languages.ts';
-  import { deleteSession, downloadYouTubeAudio, getProcessingQueue, queueDownloadedSong, queueSong } from '../services/api.js';
+  import { getProcessingQueue, inspectYouTube, queueSong, queueYouTubeSong } from '../services/api.js';
   import SongNameModal from './SongNameModal.svelte';
-  import TransferModal from './TransferModal.svelte';
   import YouTubeAudioPicker from './YouTubeAudioPicker.svelte';
 
   export let openSession;
   const dispatch = createEventDispatcher();
   const states = {
-    waiting: 'Waiting', separating: 'Separating vocals', lyrics: 'Finding lyrics',
+    waiting: 'Waiting', downloading: 'Downloading from YouTube', separating: 'Separating vocals', lyrics: 'Finding lyrics',
     generating: 'Generating chart', ready: 'Ready to review', failed: 'Needs attention',
   };
   const steps = { tempo: 'Finding tempo', pitch: 'Finding pitches', align: 'Aligning lyrics', notes: 'Building notes', write: 'Writing chart' };
@@ -20,13 +19,9 @@
   let connectionError = '';
   let items = [];
   let link = '';
-  let transfer = null;
-  let downloaded = null;
+  let selectedVideo = null;
   let youtubeMessage = '';
-  let youtubeError = '';
-  $: addingSong = !!uploading || !!transfer || !!downloaded;
-
-  onDestroy(() => transfer?.abort.abort());
+  $: addingSong = !!uploading || !!selectedVideo;
 
   onMount(() => {
     let mounted = true;
@@ -68,35 +63,23 @@
     dispatch('change');
   }
 
-  async function addYouTube(event) {
+  function selectYouTube({ detail }) {
     if (addingSong) return;
-    const abort = new AbortController();
-    transfer = { abort, status: 'Getting the video…', percent: null };
-    youtubeMessage = youtubeError = '';
-    try {
-      downloaded = await downloadYouTubeAudio(event.detail, '', abort.signal, (status, percent) => {
-        transfer = { abort, status, percent };
-      });
-    } catch (error) {
-      if (!abort.signal.aborted) youtubeError = error.message;
-    } finally {
-      transfer = null;
-    }
+    selectedVideo = detail;
+    youtubeMessage = '';
   }
 
-  async function discardDownloaded() {
-    const id = downloaded.session_id;
-    downloaded = null;
-    try {
-      await deleteSession(id);
-      dispatch('change');
-    } catch (error) {
-      youtubeError = error.message;
-    }
+  async function suggestYouTubeSong() {
+    const video = await inspectYouTube(selectedVideo.url);
+    return { proposal: video };
+  }
+
+  function saveYouTubeSong(artist, title, songLanguage, secondLanguage) {
+    return queueYouTubeSong(selectedVideo.url, artist, title, songLanguage, secondLanguage);
   }
 
   function songQueued({ detail }) {
-    downloaded = null;
+    selectedVideo = null;
     link = '';
     youtubeMessage = `Added ${detail.artist} — ${detail.title} to the queue.`;
     dispatch('change');
@@ -114,10 +97,9 @@
     <input hidden type="file" multiple accept="audio/*,.wav,.mp3,.ogg,.m4a,.flac,.opus" bind:this={filesInput} on:change={addFiles} />
     <button disabled={addingSong} on:click={() => filesInput.click()}>Add audio files…</button>
   </div>
-  <YouTubeAudioPicker bind:link action="Add to queue" disabled={addingSong} on:select={addYouTube} />
+  <YouTubeAudioPicker bind:link action="Add to queue" disabled={addingSong} on:select={selectYouTube} />
   {#if uploading}<p role="status">{uploading}</p>{/if}
   {#if youtubeMessage}<p role="status">{youtubeMessage}</p>{/if}
-  {#if youtubeError}<p class="error" role="alert">{youtubeError}</p>{/if}
   {#each uploadErrors as error}<p class="error" role="alert">{error}</p>{/each}
   {#if connectionError}<p class="error" role="alert">{connectionError}</p>{/if}
   {#if items.length}
@@ -138,15 +120,11 @@
   {/if}
 </section>
 
-{#if transfer}
-  <TransferModal title="Downloading from YouTube" status={transfer.status} percent={transfer.percent}
-    on:cancel={() => transfer.abort.abort()} />
-{/if}
-{#if downloaded}
-  <SongNameModal sessionId={downloaded.session_id} artist={downloaded.artist || ''} title={downloaded.title || ''}
-    language={downloaded.language || language} language2={downloaded.language2 || ''}
-    canCancel confirmLabel="Add to queue" saveSong={queueDownloadedSong}
-    on:confirm={songQueued} on:cancel={discardDownloaded} />
+{#if selectedVideo}
+  <SongNameModal artist={selectedVideo.song?.artist || ''}
+    title={selectedVideo.song?.title || ''} {language} identify={!selectedVideo.song}
+    canCancel confirmLabel="Add to queue" saveSong={saveYouTubeSong} suggestSong={suggestYouTubeSong}
+    on:confirm={songQueued} on:cancel={() => selectedVideo = null} />
 {/if}
 
 <style>

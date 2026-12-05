@@ -122,12 +122,12 @@ export function getProcessingQueue() {
   return request('GET', '/processing-queue', null, false, true);
 }
 
-export function queueDownloadedSong(sessionId, artist, title, language, language2) {
+export function queueYouTubeSong(url, artist, title, language, language2) {
   const form = new FormData();
-  for (const [key, value] of Object.entries({ artist, title, language, language2 })) {
+  for (const [key, value] of Object.entries({ url, artist, title, language, language2 })) {
     form.append(key, value);
   }
-  return request('POST', `/processing-queue/${sessionId}`, form, true);
+  return request('POST', '/processing-queue/youtube', form, true);
 }
 
 export async function extractVocals(sessionId, signal = null) {

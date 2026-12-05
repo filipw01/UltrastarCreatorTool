@@ -206,8 +206,10 @@ def test_search_returns_video_choices_without_downloading_anything():
 
     videos = YouTube(FakeTools(), None, run=run).search("  --version café  ")
     assert videos == [
-        {"url": "https://www.youtube.com/watch?v=_KztNIg4cvE", "title": "A - B", "channel": "Official", "duration": 207},
-        {"url": "https://www.youtube.com/watch?v=yyyyyyyyyyy", "title": "A cover", "channel": "Singer", "duration": None},
+        {"url": "https://www.youtube.com/watch?v=_KztNIg4cvE", "title": "A - B", "channel": "Official", "duration": 207,
+         "song": {"artist": "A", "title": "B"}},
+        {"url": "https://www.youtube.com/watch?v=yyyyyyyyyyy", "title": "A cover", "channel": "Singer", "duration": None,
+         "song": {"artist": "Singer", "title": "A cover"}},
     ]
     assert len(seen) == 1
     assert "--flat-playlist" in seen[0] and "--skip-download" in seen[0]

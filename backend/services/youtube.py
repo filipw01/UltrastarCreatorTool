@@ -357,7 +357,7 @@ class YouTube:
                 continue
             videos.append({"url": watch_url(entry["id"]), "title": entry["title"],
                            "channel": entry.get("channel") or entry.get("uploader") or "",
-                           "duration": entry.get("duration")})
+                           "duration": entry.get("duration"), "song": song_details(entry)})
         return videos
 
     def subtitles(self, vid: str, track: dict, folder: str) -> str:

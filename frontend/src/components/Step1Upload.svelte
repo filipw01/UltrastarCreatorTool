@@ -128,7 +128,7 @@
   async function handleYouTube(event) {
     const done = await runTransfer('Downloading from YouTube',
       'Getting the video… (the first time this also downloads the YouTube tools, about a minute)',
-      ({ signal, progress }) => downloadYouTubeAudio(event.detail, $sessionId, signal, progress));
+      ({ signal, progress }) => downloadYouTubeAudio(event.detail.url, $sessionId, signal, progress));
     if (!done) return;
     sessionId.set(done.session_id);
     uploadData.update(d => ({ ...d, filename: done.filename, hasOriginal: true }));

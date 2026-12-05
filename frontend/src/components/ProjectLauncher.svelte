@@ -437,7 +437,7 @@
             </div>
             {#if importYouTubeFromChart}<span class="slot-note">Link from the .txt</span>{/if}
             <YouTubeSearch disabled={importDownloading || importing} on:select={(e) => {
-              importYouTube = e.detail;
+              importYouTube = e.detail.url;
               importYouTubeFromChart = false;
               handleImportDownload();
             }} />

@@ -11,7 +11,7 @@
   import { identifySong, updateMetadata } from '../services/api.js';
   import { SUPPORTED_LANGUAGES } from '../lib/languages';
 
-  export let sessionId;
+  export let sessionId = '';
   export let artist = '';
   export let title = '';
   export let language = '';
@@ -19,7 +19,8 @@
   export let identify = true;   // propose names from lrclib.net (a new song); false when changing confirmed names
   export let canCancel = false;
   export let confirmLabel = '✓ Confirm';
-  export let saveSong = updateMetadata;
+  export let saveSong = (...details) => updateMetadata(sessionId, ...details);
+  export let suggestSong = () => identifySong(sessionId);
 
   const dispatch = createEventDispatcher();
   let searching = false;
@@ -31,7 +32,7 @@
     searching = true;
     message = '';
     try {
-      const found = await identifySong(sessionId);
+      const found = await suggestSong();
       if (namesEdited || saving) return;
       artist = found.proposal?.artist ?? artist;
       title = found.proposal?.title ?? title;
@@ -59,7 +60,7 @@
     saving = true;
     try {
       const second = language2 && language2 !== language ? language2 : '';
-      const saved = await saveSong(sessionId, artist.trim(), title.trim(), language, second);
+      const saved = await saveSong(artist.trim(), title.trim(), language, second);
       dispatch('confirm', { artist: artist.trim(), title: title.trim(), language, language2: second,
                             filename: saved?.filename || '' });
     } catch (err) {

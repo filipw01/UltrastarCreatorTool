@@ -57,7 +57,7 @@
             <small>{[video.channel, durationLabel(video.duration)].filter(Boolean).join(' · ')}</small>
           </div>
           <button type="button" {disabled} aria-label={action + ' ' + video.title}
-                  on:click={() => dispatch('select', video.url)}>{action}</button>
+                  on:click={() => dispatch('select', video)}>{action}</button>
         </li>
       {/each}
     </ul>

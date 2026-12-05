@@ -4776,8 +4776,22 @@ def generate_ultrastar_files(session_id: str):
         raise ServiceError("Generation failed", str(e))
 
 
+async def _download_queued_song(session):
+    """Fetch the confirmed song without changing the metadata entered by the user."""
+    def download():
+        folder = os.path.join(UPLOAD_DIR, session["id"])
+        os.makedirs(folder, exist_ok=True)
+        path = _youtube().download_audio(session["youtube_download_id"], folder)
+        filename = _song_base(session) + os.path.splitext(path)[1]
+        named = os.path.join(folder, filename)
+        os.replace(path, named)
+        return _normalize_audio_to_wav(named, filename)
+
+    session["original_audio"], session["filename"] = await asyncio.to_thread(download)
+
+
 processing_queue = ProcessingQueue(sessions, save_session, extract_vocals, lyrics_search,
-                                   submit_lyrics, generate_ultrastar_files)
+                                   submit_lyrics, generate_ultrastar_files, _download_queued_song)
 
 
 @app.on_event("startup")
@@ -4790,35 +4804,32 @@ async def get_processing_queue():
     return {"items": processing_queue.items()}
 
 
-_queue_confirmation_lock = asyncio.Lock()
-
-
-@app.post("/api/processing-queue/{session_id}")
-async def queue_downloaded_song(
-    session_id: str, request: Request, artist: str = Form(...), title: str = Form(...),
+@app.post("/api/processing-queue/youtube", status_code=202)
+async def queue_youtube_song(
+    request: Request, url: str = Form(...), artist: str = Form(...), title: str = Form(...),
     language: str = Form(...), language2: str = Form(""),
 ):
-    """Queue a YouTube download after the user confirms its song details."""
+    """Persist a confirmed YouTube song before any network transfer starts."""
+    from services.youtube import video_id, watch_url
+
     _require_app_origin(request.headers.get("origin"))
     artist, title, language = artist.strip(), title.strip(), language.strip()
     if not all((artist, title, language)):
         raise HTTPException(status_code=400, detail="Confirm the artist, title and language first")
-    async with _queue_confirmation_lock:
-        session = sessions.get(session_id)
-        if not session or not session.get("youtube_url"):
-            raise HTTPException(status_code=404, detail="YouTube download not found")
-        if session.get("processing_queue"):
-            return {"session_id": session_id, "filename": session.get("filename", "")}
-        if session.get("result") or session.get("status") != "uploaded":
-            raise HTTPException(status_code=409, detail="This project has already been processed")
-        audio = session.get("original_audio")
-        if not audio or not os.path.isfile(audio):
-            raise HTTPException(status_code=409, detail="Download the song's audio first")
-        saved = await update_metadata(session_id, artist, title, language, language2)
-        if sessions.get(session_id) is not session:
-            raise HTTPException(status_code=404, detail="YouTube download not found")
-        processing_queue.enqueue(session, saved["filename"], language)
-        return {"session_id": session_id, **saved}
+    vid = video_id(url)
+    if not vid:
+        raise HTTPException(status_code=400, detail="Enter a YouTube video link")
+    session_id = str(uuid.uuid4())[:8]
+    session = {
+        "id": session_id, "artist": artist, "title": title, "song_confirmed": True,
+        "language2": language2 if language2 and language2 != language else None,
+        "youtube_url": watch_url(vid), "youtube_download_id": vid,
+        "original_audio": None, "vocal_audio": None, "lyrics": None,
+        "status": "new", "created_at": time.time(),
+    }
+    sessions[session_id] = session
+    processing_queue.enqueue(session, f"{artist} - {title}", language)
+    return {"session_id": session_id}
 
 
 @app.post("/api/generate/start/{session_id}", status_code=202)
