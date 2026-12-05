@@ -3,6 +3,7 @@
   import { searchYouTube } from '../services/api.js';
 
   export let disabled = false;
+  export let action = 'Download';
   const dispatch = createEventDispatcher();
   let query = '';
   let results = null;
@@ -55,8 +56,8 @@
             <strong>{video.title}</strong>
             <small>{[video.channel, durationLabel(video.duration)].filter(Boolean).join(' · ')}</small>
           </div>
-          <button type="button" {disabled} aria-label={'Download ' + video.title}
-                  on:click={() => dispatch('select', video.url)}>Download</button>
+          <button type="button" {disabled} aria-label={action + ' ' + video.title}
+                  on:click={() => dispatch('select', video.url)}>{action}</button>
         </li>
       {/each}
     </ul>

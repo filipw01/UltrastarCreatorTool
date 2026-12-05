@@ -17,6 +17,9 @@
   export let language = '';
   export let language2 = '';
   export let identify = true;   // propose names from lrclib.net (a new song); false when changing confirmed names
+  export let canCancel = false;
+  export let confirmLabel = '✓ Confirm';
+  export let saveSong = updateMetadata;
 
   const dispatch = createEventDispatcher();
   let searching = false;
@@ -52,11 +55,11 @@
     : !language ? 'Select the language the song is sung in' : '';
 
   async function confirm() {
-    if (!artist.trim() || !title.trim() || !language) return;
+    if (saving || !artist.trim() || !title.trim() || !language) return;
     saving = true;
     try {
       const second = language2 && language2 !== language ? language2 : '';
-      const saved = await updateMetadata(sessionId, artist.trim(), title.trim(), language, second);
+      const saved = await saveSong(sessionId, artist.trim(), title.trim(), language, second);
       dispatch('confirm', { artist: artist.trim(), title: title.trim(), language, language2: second,
                             filename: saved?.filename || '' });
     } catch (err) {
@@ -121,14 +124,14 @@
     </div>
 
     <div class="song-actions">
-      {#if !identify}
+      {#if canCancel || !identify}
         <!-- changing confirmed names: closing without saving keeps them -->
         <button class="btn btn-secondary" on:click={() => dispatch('cancel')} disabled={saving}>Cancel</button>
       {/if}
       <!-- The tooltip sits on a wrapper: a disabled button gets no hover, so it shows no title of its own. -->
       <span title={missingHint}>
         <button class="btn btn-primary" on:click={confirm} disabled={saving || !!missingHint}>
-          {saving ? 'Saving…' : '✓ Confirm'}
+          {saving ? 'Saving…' : confirmLabel}
         </button>
       </span>
     </div>

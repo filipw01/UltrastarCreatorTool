@@ -5,7 +5,7 @@
 What the app can do, in full. The short version is in the [README](../../README.md).
 
 ## AI Pipeline
-- **Processing queue** — on Home, choose **Process a queue of songs**, select the lyrics language, and add audio files with artist and title tags or names like `Artist - Title.mp3`. The app processes one song at a time and saves each chart for review. A failed song stays available for manual editing while the queue continues.
+- **Processing queue** — on Home, choose **Process a queue of songs**. Select the lyrics language to add local audio files with artist and title tags or names like `Artist - Title.mp3`. To queue a YouTube song, search or paste its link, then confirm the artist, title and language after the download. The app processes one song at a time and saves each chart for review. A failed song stays available for manual editing while the queue continues.
 - **Vocal separation** — Demucs v4, or optionally Mel-Band RoFormer, which is slower but much cleaner where voices overlap
 - **Forced alignment** — aligns your lyrics directly to the vocals, in every script, with a model tuned for singing
 - **Notes** — a note model (GAME) and neural pitch detection (FCPE) find each syllable's pitch; octave errors are checked against repeated lines

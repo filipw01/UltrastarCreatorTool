@@ -122,6 +122,14 @@ export function getProcessingQueue() {
   return request('GET', '/processing-queue', null, false, true);
 }
 
+export function queueDownloadedSong(sessionId, artist, title, language, language2) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries({ artist, title, language, language2 })) {
+    form.append(key, value);
+  }
+  return request('POST', `/processing-queue/${sessionId}`, form, true);
+}
+
 export async function extractVocals(sessionId, signal = null) {
   return request('POST', `/extract-vocals/${sessionId}`, null, false, false, signal);
 }
@@ -170,6 +178,27 @@ export function streamYouTubeImport(videoId, sessionId, onEvent) {
     es.close();
   };
   return () => es.close();
+}
+
+export async function downloadYouTubeAudio(url, sessionId, signal, progress) {
+  const video = await inspectYouTube(url, signal);
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const stop = streamYouTubeImport(video.video_id, sessionId, (event) => {
+      if (event.phase === 'done' || event.phase === 'error') {
+        signal.removeEventListener('abort', cancel);
+        if (event.phase === 'error') reject(new Error(event.message));
+        else resolve(event);
+      } else {
+        progress(event.message, event.percent ?? null);
+      }
+    });
+    function cancel() {
+      stop();
+      reject(signal.reason);
+    }
+    signal.addEventListener('abort', cancel, { once: true });
+  });
 }
 
 /** The video of the session's YouTube link, for the export. Returns a function that cancels. */

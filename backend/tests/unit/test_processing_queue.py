@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 from fastapi import HTTPException, UploadFile
@@ -122,3 +123,41 @@ def test_manually_generated_chart_is_ready_for_review_after_queue_failure(tmp_pa
     assert 'error' not in row
     assert row['alignment'] == sessions['song']['result']['alignment_method']
     assert json.loads(asyncio.run(main.resume_specific_session('song')).body)['has_result']
+
+
+def test_confirming_a_youtube_download_enqueues_it_once_with_the_corrected_details(tmp_path, monkeypatch):
+    import main
+    from starlette.requests import Request
+
+    audio = tmp_path / 'download.wav'
+    audio.touch()
+    session = {'id': 'youtube-song', 'status': 'uploaded', 'original_audio': str(audio),
+               'youtube_url': 'https://www.youtube.com/watch?v=abcdefghijk', 'song_confirmed': False}
+    monkeypatch.setattr(main, 'sessions', {session['id']: session})
+    monkeypatch.setattr(main, 'SESSIONS_DIR', str(tmp_path))
+    monkeypatch.setattr(main, '_resync_youtube_subtitles', Mock())
+    queue = ProcessingQueue(main.sessions, main.save_session, None, None, None, None)
+    monkeypatch.setattr(queue, 'start', Mock())
+    monkeypatch.setattr(main, 'processing_queue', queue)
+
+    def request(origin):
+        return Request({'type': 'http', 'headers': [(b'origin', origin)]})
+
+    async def confirm():
+        with pytest.raises(HTTPException) as error:
+            await main.queue_downloaded_song(session['id'], request(b'https://other.invalid'), 'Other', 'Song', 'en')
+        assert error.value.status_code == 403
+        assert queue.items() == []
+
+        app = request(b'tauri://localhost')
+        response = await main.queue_downloaded_song(session['id'], app, 'Singer', 'Corrected', 'en', 'de')
+        assert response['filename'] == 'Singer - Corrected.wav'
+        await main.queue_downloaded_song(session['id'], app, 'Other', 'Retry', 'fr')
+
+    asyncio.run(confirm())
+    queue.start.assert_called_once()
+    row, = queue.items()
+    assert (row['id'], row['state'], row['artist'], row['title']) == ('youtube-song', 'waiting', 'Singer', 'Corrected')
+    assert session['song_confirmed'] and session['language'] == 'en' and session['language2'] == 'de'
+    assert session['youtube_url'].endswith('abcdefghijk')
+    assert Path(session['original_audio']).is_file()

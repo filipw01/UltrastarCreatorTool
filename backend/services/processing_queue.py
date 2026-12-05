@@ -77,7 +77,7 @@ class ProcessingQueue:
                 'tabs': {'left': 'lrclib'},
             })
             language = session['language']
-            split = await asyncio.to_thread(hyphenate_lyrics, text, language)
+            split = await asyncio.to_thread(hyphenate_lyrics, text, language, session.get('language2'))
             await self.submit(sid, split['hyphenated'], artist, title, language)
         self._set_state(session, 'generating')
         await asyncio.to_thread(self.generate, sid)

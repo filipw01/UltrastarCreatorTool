@@ -1,7 +1,10 @@
 <script>
-  import { createEventDispatcher, onMount } from 'svelte';
+  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { SUPPORTED_LANGUAGES } from '../lib/languages.ts';
-  import { getProcessingQueue, queueSong } from '../services/api.js';
+  import { deleteSession, downloadYouTubeAudio, getProcessingQueue, queueDownloadedSong, queueSong } from '../services/api.js';
+  import SongNameModal from './SongNameModal.svelte';
+  import TransferModal from './TransferModal.svelte';
+  import YouTubeAudioPicker from './YouTubeAudioPicker.svelte';
 
   export let openSession;
   const dispatch = createEventDispatcher();
@@ -16,6 +19,14 @@
   let uploadErrors = [];
   let connectionError = '';
   let items = [];
+  let link = '';
+  let transfer = null;
+  let downloaded = null;
+  let youtubeMessage = '';
+  let youtubeError = '';
+  $: addingSong = !!uploading || !!transfer || !!downloaded;
+
+  onDestroy(() => transfer?.abort.abort());
 
   onMount(() => {
     let mounted = true;
@@ -56,20 +67,57 @@
     uploading = '';
     dispatch('change');
   }
+
+  async function addYouTube(event) {
+    if (addingSong) return;
+    const abort = new AbortController();
+    transfer = { abort, status: 'Getting the video…', percent: null };
+    youtubeMessage = youtubeError = '';
+    try {
+      downloaded = await downloadYouTubeAudio(event.detail, '', abort.signal, (status, percent) => {
+        transfer = { abort, status, percent };
+      });
+    } catch (error) {
+      if (!abort.signal.aborted) youtubeError = error.message;
+    } finally {
+      transfer = null;
+    }
+  }
+
+  async function discardDownloaded() {
+    const id = downloaded.session_id;
+    downloaded = null;
+    try {
+      await deleteSession(id);
+      dispatch('change');
+    } catch (error) {
+      youtubeError = error.message;
+    }
+  }
+
+  function songQueued({ detail }) {
+    downloaded = null;
+    link = '';
+    youtubeMessage = `Added ${detail.artist} — ${detail.title} to the queue.`;
+    dispatch('change');
+  }
 </script>
 
 <section aria-label="Processing queue" class="queue">
-  <p>Select audio tagged with the artist and title or named “Artist - Title”. Songs run one at a time using Demucs, matching lyrics from LRCLIB, and the chart generator.</p>
+  <p>Add local audio tagged with the artist and title or named “Artist - Title”, or choose a song from YouTube. Songs run one at a time.</p>
   <div class="controls">
     <label>Song language
-      <select bind:value={language} disabled={!!uploading}>
+      <select bind:value={language} disabled={addingSong}>
         {#each SUPPORTED_LANGUAGES as entry}<option value={entry.code}>{entry.label}</option>{/each}
       </select>
     </label>
     <input hidden type="file" multiple accept="audio/*,.wav,.mp3,.ogg,.m4a,.flac,.opus" bind:this={filesInput} on:change={addFiles} />
-    <button disabled={!!uploading} on:click={() => filesInput.click()}>Add audio files…</button>
+    <button disabled={addingSong} on:click={() => filesInput.click()}>Add audio files…</button>
   </div>
+  <YouTubeAudioPicker bind:link action="Add to queue" disabled={addingSong} on:select={addYouTube} />
   {#if uploading}<p role="status">{uploading}</p>{/if}
+  {#if youtubeMessage}<p role="status">{youtubeMessage}</p>{/if}
+  {#if youtubeError}<p class="error" role="alert">{youtubeError}</p>{/if}
   {#each uploadErrors as error}<p class="error" role="alert">{error}</p>{/each}
   {#if connectionError}<p class="error" role="alert">{connectionError}</p>{/if}
   {#if items.length}
@@ -89,6 +137,17 @@
     </ol>
   {/if}
 </section>
+
+{#if transfer}
+  <TransferModal title="Downloading from YouTube" status={transfer.status} percent={transfer.percent}
+    on:cancel={() => transfer.abort.abort()} />
+{/if}
+{#if downloaded}
+  <SongNameModal sessionId={downloaded.session_id} artist={downloaded.artist || ''} title={downloaded.title || ''}
+    language={downloaded.language || language} language2={downloaded.language2 || ''}
+    canCancel confirmLabel="Add to queue" saveSong={queueDownloadedSong}
+    on:confirm={songQueued} on:cancel={discardDownloaded} />
+{/if}
 
 <style>
   .queue { background: #161b22; color: #d3dae3; border: 1px solid #30363d; border-radius: 10px; padding: 1rem; margin-bottom: 1.5rem; }

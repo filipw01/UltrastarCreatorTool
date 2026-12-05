@@ -1,10 +1,10 @@
 <script>
-  import YouTubeSearch from './YouTubeSearch.svelte';
+  import YouTubeAudioPicker from './YouTubeAudioPicker.svelte';
   import TransferModal from './TransferModal.svelte';
   import { sessionId, uploadData, currentStep, isProcessing, processingStatus, errorMessage, lyricsData, generationResult, generationLog, generationShowPreview } from '../stores/appStore.js';
   import SongNameModal from './SongNameModal.svelte';
   import { languageHeader } from '../lib/languages';
-  import { inspectYouTube, streamYouTubeImport, newSession, uploadAudio, extractVocals, cancelExtractVocals, streamExtractVocals, uploadCorrectedVocals, uploadMixAudio, deleteAudio, getAudioUrl, resumeLastSession, getGenerationResult } from '../services/api.js';
+  import { downloadYouTubeAudio, newSession, uploadAudio, extractVocals, cancelExtractVocals, streamExtractVocals, uploadCorrectedVocals, uploadMixAudio, deleteAudio, getAudioUrl, resumeLastSession, getGenerationResult } from '../services/api.js';
 
   let audioPlayerMix;
   let audioPlayerVocals;
@@ -99,17 +99,14 @@
 
   $: if (typeof document !== 'undefined') document.body.style.overflow = transfer ? 'hidden' : '';
 
-  /** Runs `job(control)` behind the busy window. `control.signal` is aborted on Cancel; `control.onCancel(fn)`
-   *  adds more to do then (e.g. closing the YouTube stream). Returns the job's result, or null if cancelled. */
+  /** Runs a cancellable transfer behind the busy window. */
   async function runTransfer(title, status, job) {
     errorMessage.set('');
     isProcessing.set(true);
     const abort = new AbortController();
-    const extra = [];
-    transfer = { title, status, percent: null, cancel: () => { abort.abort(); extra.forEach(fn => fn()); } };
+    transfer = { title, status, percent: null, cancel: () => abort.abort() };
     const control = {
       signal: abort.signal,
-      onCancel: (fn) => extra.push(fn),
       progress: (status, percent = null) => { if (transfer) transfer = { ...transfer, status, percent }; },
     };
     try {
@@ -128,29 +125,10 @@
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
   }
 
-  /** The YouTube download as a promise: resolves with the "done" event, rejects with the error. */
-  function downloadFromYouTube(videoId, control) {
-    return new Promise((resolve, reject) => {
-      const stop = streamYouTubeImport(videoId, $sessionId, (event) => {
-        if (event.phase === 'error') reject(new Error(event.message));
-        else if (event.phase === 'done') resolve(event);
-        else control.progress(event.message, event.percent ?? null);
-      });
-      control.onCancel(() => { stop(); reject(new DOMException('Cancelled', 'AbortError')); });
-    });
-  }
-
-  async function handleYouTube() {
-    const link = youtubeLink.trim();
-    if (!link) return;
+  async function handleYouTube(event) {
     const done = await runTransfer('Downloading from YouTube',
       'Getting the video… (the first time this also downloads the YouTube tools, about a minute)',
-      async (control) => {
-        const video = await inspectYouTube(link, control.signal);
-        cancelled(control.signal);
-        control.progress('Downloading the audio…');
-        return downloadFromYouTube(video.video_id, control);
-      });
+      ({ signal, progress }) => downloadYouTubeAudio(event.detail, $sessionId, signal, progress));
     if (!done) return;
     sessionId.set(done.session_id);
     uploadData.update(d => ({ ...d, filename: done.filename, hasOriginal: true }));
@@ -366,21 +344,7 @@
           </label>
         </div>
 
-        <div class="youtube-import">
-          <p class="upload-hint">or from YouTube</p>
-          <div class="youtube-row">
-            <input type="url" bind:value={youtubeLink} placeholder="https://www.youtube.com/watch?v=…"
-                   aria-label="YouTube link" disabled={$isProcessing}
-                   on:keydown={(e) => { if (e.key === 'Enter') handleYouTube(); }} />
-            <button class="btn btn-browse" on:click={handleYouTube}
-                    disabled={$isProcessing || !youtubeLink.trim()}>⬇ Download</button>
-          </div>
-          <YouTubeSearch disabled={$isProcessing} on:select={(e) => {
-            youtubeLink = e.detail;
-            handleYouTube();
-          }} />
-          <p class="youtube-note">Audio only. Only download songs you have the right to use.</p>
-        </div>
+        <YouTubeAudioPicker bind:link={youtubeLink} disabled={$isProcessing} on:select={handleYouTube} />
       {/if}
     </div>
 
@@ -604,18 +568,6 @@
   .song-languages { color: #888; font-size: 0.85rem; }
   .song-languages::before { content: '· '; }
   .link-btn { background: none; border: none; color: #4fc3f7; cursor: pointer; text-decoration: underline; font-size: 0.85rem; padding: 0; }
-  .youtube-import { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.75rem; }
-  .youtube-row { display: flex; gap: 0.4rem; }
-  .youtube-row input {
-    flex: 1; min-width: 0;
-    background: #11111d; color: #e0e0e0;
-    border: 1px solid #2a2a3e; border-radius: 6px;
-    padding: 0.4rem 0.6rem; font-size: 0.85rem;
-  }
-  .youtube-row input:focus { outline: none; border-color: #1976d2; }
-  .youtube-row .btn-browse { margin-top: 0; }
-  .youtube-note { color: #555; font-size: 0.72rem; margin: 0; }
-
   /* ── File present state ── */
   .file-info { display: flex; align-items: center; }
 
